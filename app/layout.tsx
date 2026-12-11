@@ -1,19 +1,21 @@
 import type { Metadata } from 'next'
-import { Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google'
+import localFont from 'next/font/local'
 import Providers from '@/components/auth-provider'
 import './globals.css'
 
-const jakarta = Plus_Jakarta_Sans({
+// Fonts are kept in app/fonts rather than fetched from Google at build time:
+// Google changed its file links and that broke the production (webpack) build.
+const jakarta = localFont({
+  src: './fonts/plus-jakarta-sans-latin-wght-normal.woff2',
   variable: '--font-jakarta',
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700', '800'],
+  weight: '200 800',
   display: 'swap',
 })
 
-const jetbrains = JetBrains_Mono({
+const jetbrains = localFont({
+  src: './fonts/jetbrains-mono-latin-wght-normal.woff2',
   variable: '--font-jetbrains',
-  subsets: ['latin'],
-  weight: ['400', '500'],
+  weight: '100 800',
   display: 'swap',
 })
 
