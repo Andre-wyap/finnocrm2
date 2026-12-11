@@ -8,27 +8,45 @@
  * 'close' = logged out / never paired.
  */
 
+/**
+ * unreachable: the request never got there, so nothing was sent.
+ * ambiguous: no clear answer (timeout, dropped connection), so it may have been sent.
+ * http: Evolution answered with an error.
+ */
+export type EvolutionErrorKind = 'unreachable' | 'ambiguous' | 'http'
+
 export class EvolutionError extends Error {
   status: number
-  constructor(message: string, status: number) {
+  kind: EvolutionErrorKind
+  constructor(message: string, status: number, kind: EvolutionErrorKind = 'http') {
     super(message)
     this.name = 'EvolutionError'
     this.status = status
+    this.kind = kind
   }
+}
+
+const NEVER_SENT_CODES = new Set([
+  'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT',
+])
+
+function fetchErrorKind(err: unknown): EvolutionErrorKind {
+  const code = (err as { cause?: { code?: string } })?.cause?.code
+  return code && NEVER_SENT_CODES.has(code) ? 'unreachable' : 'ambiguous'
 }
 
 function config(): { baseUrl: string; apiKey: string } {
   const baseUrl = process.env.EVOLUTION_API_URL?.replace(/\/+$/, '')
   const apiKey = process.env.EVOLUTION_API_KEY
   if (!baseUrl || !apiKey) {
-    throw new EvolutionError('Evolution API is not configured (EVOLUTION_API_URL / EVOLUTION_API_KEY)', 500)
+    throw new EvolutionError('Evolution API is not configured (EVOLUTION_API_URL / EVOLUTION_API_KEY)', 500, 'unreachable')
   }
   return { baseUrl, apiKey }
 }
 
 async function evo<T = Record<string, unknown>>(
   path: string,
-  init?: { method?: string; body?: unknown }
+  init?: { method?: string; body?: unknown; timeoutMs?: number }
 ): Promise<T> {
   const { baseUrl, apiKey } = config()
   let res: Response
@@ -41,11 +59,11 @@ async function evo<T = Record<string, unknown>>(
       },
       body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
       cache: 'no-store',
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(init?.timeoutMs ?? 15_000),
     })
   } catch (err) {
     throw new EvolutionError(
-      `Evolution API unreachable: ${err instanceof Error ? err.message : String(err)}`, 502
+      `Evolution API unreachable: ${err instanceof Error ? err.message : String(err)}`, 502, fetchErrorKind(err)
     )
   }
 
@@ -60,7 +78,9 @@ async function evo<T = Record<string, unknown>>(
       text
     throw new EvolutionError(
       `Evolution API ${res.status}: ${typeof message === 'string' ? message : JSON.stringify(message)}`,
-      res.status
+      res.status,
+      // A proxy in front of Evolution gave up waiting: the message may have gone.
+      res.status === 504 ? 'ambiguous' : 'http'
     )
   }
   return data as T
@@ -134,6 +154,19 @@ export async function deleteInstance(instanceName: string): Promise<void> {
   await evo(`/instance/delete/${encodeURIComponent(instanceName)}`, { method: 'DELETE' })
 }
 
+/**
+ * Whether the number is on WhatsApp. Null when Evolution gives no clear answer,
+ * so a lead is only ever flagged on a definite no.
+ */
+export async function isOnWhatsApp(instanceName: string, number: string): Promise<boolean | null> {
+  const data = await evo<unknown>(`/chat/whatsappNumbers/${encodeURIComponent(instanceName)}`, {
+    method: 'POST',
+    body: { numbers: [number] },
+  })
+  const exists = Array.isArray(data) ? (data[0] as { exists?: unknown } | undefined)?.exists : undefined
+  return typeof exists === 'boolean' ? exists : null
+}
+
 export async function sendText(
   instanceName: string,
   number: string,
@@ -158,6 +191,7 @@ export async function sendMedia(
   const mediaType = input.mimeType === 'application/pdf' ? 'document' : 'image'
   return evo(`/message/sendMedia/${encodeURIComponent(instanceName)}`, {
     method: 'POST',
+    timeoutMs: 90_000,
     body: {
       number: input.number,
       mediatype: mediaType,

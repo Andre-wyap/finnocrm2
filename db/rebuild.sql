@@ -9,6 +9,8 @@
 BEGIN;
 
 -- ─── 0. Teardown (drop wrong tables + enums) ──────────────────────────────────
+DROP TABLE IF EXISTS medical_prices CASCADE;
+DROP TABLE IF EXISTS wa_worker_lock CASCADE;
 DROP TABLE IF EXISTS wa_jobs      CASCADE;
 DROP TABLE IF EXISTS wa_flow_runs CASCADE;
 DROP TABLE IF EXISTS wa_flow_steps CASCADE;
@@ -110,6 +112,9 @@ CREATE TABLE leads (
   archived_by        uuid REFERENCES profiles(id) ON DELETE SET NULL,
   highlighted_activity_id uuid,               -- FK added after activities table (below)
   raw_payload        jsonb,
+  auto_quote_status  text CHECK (auto_quote_status IN ('pending', 'queued', 'sent', 'skipped', 'failed')),  -- NULL = not an auto quote lead
+  auto_quote_note    text,
+  not_on_whatsapp    boolean NOT NULL DEFAULT false,  -- cleared when the mobile changes
   created_at         timestamptz NOT NULL DEFAULT now(),
   updated_at         timestamptz NOT NULL DEFAULT now()
 );
@@ -137,6 +142,7 @@ CREATE TABLE wa_instances (
   status        wa_instance_status NOT NULL DEFAULT 'disconnected',
   phone_number  text,
   connected_at  timestamptz,
+  status_checked_at timestamptz,
   created_at    timestamptz NOT NULL DEFAULT now(),
   updated_at    timestamptz NOT NULL DEFAULT now()
 );
@@ -157,6 +163,7 @@ CREATE TABLE wa_templates (
   body       text NOT NULL CHECK (length(trim(body)) > 0),
   media_id   uuid REFERENCES wa_media(id) ON DELETE SET NULL,
   is_active  boolean NOT NULL DEFAULT true,
+  system_key text UNIQUE CHECK (system_key IN ('medical_health_assured', 'medical_health_insured', 'quote_thank_you')),  -- auto quote's own messages
   created_by uuid NOT NULL REFERENCES profiles(id) ON DELETE RESTRICT,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
@@ -206,7 +213,33 @@ CREATE TABLE wa_jobs (
   last_error         text,
   processing_started_at timestamptz,
   sent_at            timestamptz,
-  created_at         timestamptz NOT NULL DEFAULT now()
+  created_at         timestamptz NOT NULL DEFAULT now(),
+  kind               text NOT NULL DEFAULT 'template' CHECK (kind IN ('template', 'text', 'document')),
+  body_rendered      text,
+  description        text,
+  depends_on         uuid REFERENCES wa_jobs(id) ON DELETE CASCADE  -- sent only after this job is sent
+);
+
+-- One worker run at a time. Expires by itself if a run dies.
+CREATE TABLE wa_worker_lock (
+  id           boolean PRIMARY KEY DEFAULT true CHECK (id),
+  token        uuid,
+  locked_until timestamptz NOT NULL DEFAULT '-infinity'
+);
+INSERT INTO wa_worker_lock (id) VALUES (true);
+
+-- One price list per effective_from date. The newest list that has started is live.
+CREATE TABLE medical_prices (
+  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  effective_from  date NOT NULL,
+  plan_option     text NOT NULL CHECK (plan_option IN ('assured_5', 'assured_15', 'insured_5k', 'insured_10k')),
+  age             integer NOT NULL CHECK (age BETWEEN 0 AND 70),
+  gender          gender NOT NULL,
+  smoker          boolean,                  -- NULL = same price for smokers (deductible options)
+  premium_monthly numeric(10, 2) NOT NULL CHECK (premium_monthly > 0),
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT medical_prices_one_price
+    UNIQUE NULLS NOT DISTINCT (effective_from, plan_option, age, gender, smoker)
 );
 
 -- ─── 3. Indexes ───────────────────────────────────────────────────────────────
@@ -221,6 +254,9 @@ CREATE INDEX idx_profiles_team_id      ON profiles(team_id);
 CREATE INDEX idx_team_sources_team_id  ON team_sources(team_id);
 CREATE INDEX idx_wa_jobs_due           ON wa_jobs(status, run_at) WHERE status = 'pending';
 CREATE INDEX idx_wa_jobs_run_id        ON wa_jobs(run_id) WHERE run_id IS NOT NULL;
+CREATE INDEX idx_wa_jobs_depends_on ON wa_jobs(depends_on) WHERE depends_on IS NOT NULL;
+CREATE INDEX idx_wa_jobs_lead_id ON wa_jobs(lead_id);
+CREATE INDEX idx_leads_auto_quote_pending ON leads(created_at) WHERE auto_quote_status = 'pending';
 CREATE INDEX idx_wa_jobs_processing_started ON wa_jobs(processing_started_at) WHERE status = 'processing';
 CREATE UNIQUE INDEX idx_wa_flow_runs_one_running_per_lead ON wa_flow_runs(lead_id) WHERE status = 'running';
 CREATE INDEX idx_wa_flow_runs_lead     ON wa_flow_runs(lead_id, started_at DESC);
@@ -232,6 +268,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON leads        TO app_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON activities   TO app_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON team_sources TO app_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON auto_quote_sources TO app_user;
+GRANT SELECT, INSERT, UPDATE, DELETE ON medical_prices TO app_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON wa_instances TO app_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON wa_media, wa_templates TO app_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON wa_flows, wa_flow_steps, wa_flow_runs TO app_user;
@@ -241,7 +278,11 @@ GRANT SELECT ON profiles, wa_instances, wa_templates, wa_media TO intake_role;
 GRANT SELECT ON wa_flows, wa_flow_steps, wa_flow_runs TO intake_role;
 GRANT INSERT, UPDATE ON wa_flow_runs TO intake_role;
 GRANT SELECT, INSERT, UPDATE ON wa_jobs TO intake_role;
-GRANT INSERT ON activities TO intake_role;
+GRANT SELECT, INSERT ON activities TO intake_role;
+GRANT SELECT ON medical_prices TO intake_role;
+GRANT SELECT, UPDATE ON wa_worker_lock TO intake_role;
+GRANT UPDATE (status, connected_at, status_checked_at) ON wa_instances TO intake_role;
+GRANT UPDATE (auto_quote_status, auto_quote_note, not_on_whatsapp) ON leads TO intake_role;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 REVOKE CREATE ON SCHEMA public FROM app_user;
 REVOKE CREATE ON SCHEMA public FROM intake_role;
@@ -291,6 +332,18 @@ AS $$ BEGIN NEW.updated_at = now(); RETURN NEW; END; $$;
 CREATE TRIGGER leads_updated_at
   BEFORE UPDATE ON leads
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- A new mobile number hasn't been checked yet.
+CREATE OR REPLACE FUNCTION clear_not_on_whatsapp()
+  RETURNS trigger LANGUAGE plpgsql
+  SET search_path = public, pg_temp
+AS $$ BEGIN NEW.not_on_whatsapp = false; RETURN NEW; END; $$;
+REVOKE ALL ON FUNCTION clear_not_on_whatsapp() FROM PUBLIC;
+
+CREATE TRIGGER leads_clear_not_on_whatsapp
+  BEFORE UPDATE ON leads
+  FOR EACH ROW WHEN (NEW.mobile IS DISTINCT FROM OLD.mobile)
+  EXECUTE FUNCTION clear_not_on_whatsapp();
 
 CREATE TRIGGER auto_quote_sources_updated_at
   BEFORE UPDATE ON auto_quote_sources
@@ -513,6 +566,16 @@ CREATE POLICY auto_quote_sources_admin ON auto_quote_sources FOR ALL
   USING (current_user_role() = 'admin')
   WITH CHECK (current_user_role() = 'admin');
 
+ALTER TABLE medical_prices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE medical_prices FORCE ROW LEVEL SECURITY;
+CREATE POLICY medical_prices_admin ON medical_prices FOR ALL
+  USING (current_user_role() = 'admin')
+  WITH CHECK (current_user_role() = 'admin');
+
+-- Worker only: no app_user policies or grants.
+ALTER TABLE wa_worker_lock ENABLE ROW LEVEL SECURITY;
+ALTER TABLE wa_worker_lock FORCE ROW LEVEL SECURITY;
+
 CREATE POLICY wa_instances_select ON wa_instances FOR SELECT USING (
   profile_id = current_user_id() OR current_user_role() = 'admin'
 );
@@ -586,5 +649,52 @@ CREATE POLICY wa_flow_runs_update ON wa_flow_runs FOR UPDATE
 -- ─── 8. Re-insert bootstrap admin ─────────────────────────────────────────────
 INSERT INTO profiles (firebase_uid, full_name, email, role, is_active)
 VALUES ('YNMxtjytPWfuBtHKsouhOCwvu642', 'Andrew Yap', 'andrewyapcf@gmail.com', 'admin', true);
+
+-- ─── Message wording (same as andrew.my; edit in the app) ─────────────────────
+INSERT INTO wa_templates (system_key, name, body, created_by)
+SELECT t.system_key, t.name, t.body, a.id
+FROM (VALUES
+  ('medical_health_assured', 'Auto Quote: Health Assured (ages 0 to 50)',
+'*Quote for {{person_name}}*
+Born {{person_dob}} · Age {{age}}
+
+Allianz Medical Card
+📊 Annual limit: RM3 mil
+♾️ Lifetime limit: Unlimited
+🛏️ Room & Board: RM 200 / day
+🎉 Welcome discount: 20%
+🤝 Co-insurance: {{co_insurance}}% or RM {{co_insurance_cap}} cap per year
+💳 Premium: RM {{price}} / month
+
+✅ Complimentary life insurance RM 50k
+✅ Cover all type of hospitalization
+✅ Cover up to 100 years old
+✅ Compliant with latest bank negara guideline on cost saving
+✅ No need referral letter from clinic for admission'),
+  ('medical_health_insured', 'Auto Quote: Health Insured (ages 51 to 70)',
+'*Quote for {{person_name}}*
+Born {{person_dob}} · Age {{age}}
+
+Allianz Medical Card
+📊 Annual limit: RM2 mil
+♾️ Lifetime limit: Unlimited
+🛏️ Room & Board: RM 200 / day
+💰 Deductible: RM {{deductible}} per year
+💳 Premium: RM {{price}} / month
+
+✅ Cover all type of hospitalization
+✅ Cover up to 100 years old
+✅ No increment in the past 7 years in Allianz
+✅ No need referral letter from clinic for admission'),
+  ('quote_thank_you', 'Auto Quote: Thank You (no quote possible)',
+'Hi {{first_name}}, this is {{sender_name}}. Thanks for your enquiry.
+
+We''ve got your details and we''ll get back to you within 24 hours. If something''s easier to explain by message, just reply here.
+
+{{sender_name}}')
+) AS t(system_key, name, body)
+CROSS JOIN (
+  SELECT id FROM profiles WHERE role = 'admin' ORDER BY is_active DESC, created_at LIMIT 1
+) a;
 
 COMMIT;

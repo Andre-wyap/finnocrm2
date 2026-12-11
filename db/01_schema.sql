@@ -85,6 +85,9 @@ CREATE TABLE leads (
   archived_by        uuid REFERENCES profiles(id) ON DELETE SET NULL,
   highlighted_activity_id uuid,               -- FK added after activities table (below)
   raw_payload        jsonb,
+  auto_quote_status  text CHECK (auto_quote_status IN ('pending', 'queued', 'sent', 'skipped', 'failed')),  -- NULL = not an auto quote lead
+  auto_quote_note    text,
+  not_on_whatsapp    boolean NOT NULL DEFAULT false,  -- cleared when the mobile changes
   created_at         timestamptz NOT NULL DEFAULT now(),
   updated_at         timestamptz NOT NULL DEFAULT now()
 );
@@ -115,6 +118,7 @@ CREATE TABLE wa_instances (
   status        wa_instance_status NOT NULL DEFAULT 'disconnected',
   phone_number  text,                       -- connected WhatsApp number (from ownerJid)
   connected_at  timestamptz,
+  status_checked_at timestamptz,
   created_at    timestamptz NOT NULL DEFAULT now(),
   updated_at    timestamptz NOT NULL DEFAULT now()
 );
@@ -135,6 +139,7 @@ CREATE TABLE wa_templates (
   body       text NOT NULL CHECK (length(trim(body)) > 0),
   media_id   uuid REFERENCES wa_media(id) ON DELETE SET NULL,
   is_active  boolean NOT NULL DEFAULT true,
+  system_key text UNIQUE CHECK (system_key IN ('medical_health_assured', 'medical_health_insured', 'quote_thank_you')),  -- auto quote's own messages
   created_by uuid NOT NULL REFERENCES profiles(id) ON DELETE RESTRICT,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
@@ -184,7 +189,33 @@ CREATE TABLE wa_jobs (
   last_error         text,
   processing_started_at timestamptz,
   sent_at            timestamptz,
-  created_at         timestamptz NOT NULL DEFAULT now()
+  created_at         timestamptz NOT NULL DEFAULT now(),
+  kind               text NOT NULL DEFAULT 'template' CHECK (kind IN ('template', 'text', 'document')),
+  body_rendered      text,
+  description        text,
+  depends_on         uuid REFERENCES wa_jobs(id) ON DELETE CASCADE  -- sent only after this job is sent
+);
+
+-- One worker run at a time. Expires by itself if a run dies.
+CREATE TABLE wa_worker_lock (
+  id           boolean PRIMARY KEY DEFAULT true CHECK (id),
+  token        uuid,
+  locked_until timestamptz NOT NULL DEFAULT '-infinity'
+);
+INSERT INTO wa_worker_lock (id) VALUES (true);
+
+-- One price list per effective_from date. The newest list that has started is live.
+CREATE TABLE medical_prices (
+  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  effective_from  date NOT NULL,
+  plan_option     text NOT NULL CHECK (plan_option IN ('assured_5', 'assured_15', 'insured_5k', 'insured_10k')),
+  age             integer NOT NULL CHECK (age BETWEEN 0 AND 70),
+  gender          gender NOT NULL,
+  smoker          boolean,                  -- NULL = same price for smokers (deductible options)
+  premium_monthly numeric(10, 2) NOT NULL CHECK (premium_monthly > 0),
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT medical_prices_one_price
+    UNIQUE NULLS NOT DISTINCT (effective_from, plan_option, age, gender, smoker)
 );
 
 -- ─── Indexes ──────────────────────────────────────────────────────────────────
@@ -200,6 +231,9 @@ CREATE INDEX idx_profiles_team_id       ON profiles(team_id);
 CREATE INDEX idx_team_sources_team_id   ON team_sources(team_id);
 CREATE INDEX idx_wa_jobs_due            ON wa_jobs(status, run_at) WHERE status = 'pending';
 CREATE INDEX idx_wa_jobs_run_id         ON wa_jobs(run_id) WHERE run_id IS NOT NULL;
+CREATE INDEX idx_wa_jobs_depends_on ON wa_jobs(depends_on) WHERE depends_on IS NOT NULL;
+CREATE INDEX idx_wa_jobs_lead_id ON wa_jobs(lead_id);
+CREATE INDEX idx_leads_auto_quote_pending ON leads(created_at) WHERE auto_quote_status = 'pending';
 CREATE INDEX idx_wa_jobs_processing_started ON wa_jobs(processing_started_at) WHERE status = 'processing';
 CREATE UNIQUE INDEX idx_wa_flow_runs_one_running_per_lead ON wa_flow_runs(lead_id) WHERE status = 'running';
 CREATE INDEX idx_wa_flow_runs_lead      ON wa_flow_runs(lead_id, started_at DESC);
@@ -213,6 +247,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON leads        TO app_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON activities   TO app_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON team_sources TO app_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON auto_quote_sources TO app_user;
+GRANT SELECT, INSERT, UPDATE, DELETE ON medical_prices TO app_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON wa_instances TO app_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON wa_media, wa_templates TO app_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON wa_flows, wa_flow_steps, wa_flow_runs TO app_user;
@@ -224,4 +259,8 @@ GRANT SELECT ON profiles, wa_instances, wa_templates, wa_media TO intake_role;
 GRANT SELECT ON wa_flows, wa_flow_steps, wa_flow_runs TO intake_role;
 GRANT INSERT, UPDATE ON wa_flow_runs TO intake_role;
 GRANT SELECT, INSERT, UPDATE ON wa_jobs TO intake_role;
-GRANT INSERT ON activities TO intake_role;
+GRANT SELECT, INSERT ON activities TO intake_role;
+GRANT SELECT ON medical_prices TO intake_role;
+GRANT SELECT, UPDATE ON wa_worker_lock TO intake_role;
+GRANT UPDATE (status, connected_at, status_checked_at) ON wa_instances TO intake_role;
+GRANT UPDATE (auto_quote_status, auto_quote_note, not_on_whatsapp) ON leads TO intake_role;

@@ -1,3 +1,5 @@
+import type { SystemTemplateKey } from '@/lib/auto-quote/quote'
+
 // ─── Enums ────────────────────────────────────────────────────────────────────
 
 export type Role = 'agent' | 'team_leader' | 'subadmin' | 'admin'
@@ -39,6 +41,44 @@ export interface AutoQuoteLink {
   source: string
   profile_id: string
   is_active: boolean
+}
+
+export type AutoQuoteStatus = 'pending' | 'queued' | 'sent' | 'skipped' | 'failed'
+
+/** How a lead's auto quote is going, for the lead card. */
+export interface LeadAutoQuote {
+  status: AutoQuoteStatus
+  note: string | null
+  messages: {
+    id: string
+    description: string | null
+    status: WaJobStatus
+    run_at: string
+    sent_at: string | null
+    last_error: string | null
+  }[]
+}
+
+/** What the admin sees at the top of the Auto Quote tab. */
+export interface AutoQuoteOverview {
+  link: {
+    source: string
+    is_active: boolean
+    full_name: string
+    wa_status: WaInstanceStatus | null
+    status_checked_at: string | null
+  } | null
+  has_live_prices: boolean
+  templates: { system_key: SystemTemplateKey; is_active: boolean; has_attachment: boolean }[]
+  waiting: number
+  failed_this_week: number
+  disconnected: string[]
+}
+
+export interface PriceListSummary {
+  effective_from: string
+  count: number
+  status: 'live' | 'upcoming' | 'old'
 }
 
 export interface Profile {
@@ -83,6 +123,8 @@ export interface WaTemplate {
   media_mime_type: string | null
   media_size_bytes: number | null
   is_active: boolean
+  /** Set on auto quote's own messages, which aren't offered for flows or one-off sends. */
+  system_key: SystemTemplateKey | null
   created_by: string
   created_at: string
   updated_at: string
@@ -130,6 +172,8 @@ export interface WaJob {
   flow_step_id: string | null
   lead_id: string
   template_id: string
+  kind: 'template' | 'text' | 'document'
+  depends_on: string | null
   sender_profile_id: string
   run_at: string
   status: WaJobStatus
@@ -161,6 +205,9 @@ export interface Lead {
   archived_at: string | null
   archived_by: string | null
   raw_payload: Record<string, unknown> | null
+  auto_quote_status: AutoQuoteStatus | null // null = not an auto quote lead
+  auto_quote_note: string | null
+  not_on_whatsapp: boolean
   created_at: string
   updated_at: string
 }

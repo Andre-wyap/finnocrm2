@@ -8,6 +8,7 @@ import { getLeadNav } from '@/lib/lead-nav'
 import { insuranceAge } from '@/lib/age'
 import { whatsappChatUrl } from '@/lib/wa/phone'
 import { renderWhatsAppTemplate } from '@/lib/wa/render'
+import { AutoQuoteStatus } from '@/components/wa/AutoQuoteStatus'
 import { flowDurationLabel } from '@/lib/wa/schedule'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -39,6 +40,7 @@ type LeadDetail = {
   assigned_at: string | null
   case_size: number | null
   possible_duplicate: boolean
+  not_on_whatsapp: boolean
   highlighted_activity_id: string | null
   created_at: string
   updated_at: string
@@ -750,6 +752,13 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
             required
           />
 
+          {lead.not_on_whatsapp && (
+            <p className="flex items-start gap-2 text-sm text-text-primary">
+              <AlertTriangle size={15} className="mt-0.5 shrink-0 text-amber-500" />
+              This number isn’t on WhatsApp. Please call instead.
+            </p>
+          )}
+
           {leadWhatsappUrl && (
             <a
               href={leadWhatsappUrl}
@@ -1009,6 +1018,8 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
               </p>
             )}
           </div>
+
+          <AutoQuoteStatus leadId={id} onChange={loadActivities} />
 
           {profile?.wa_enabled && (
             <div className="rounded-card border border-teal-500/25 bg-teal-50/60 p-4 space-y-3">

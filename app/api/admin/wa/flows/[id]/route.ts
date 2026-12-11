@@ -42,7 +42,7 @@ export async function PATCH(
 
       const templateIds = validation.steps.map((step) => step.template_id)
       const templates = await tx<{ id: string }[]>`
-        SELECT id FROM wa_templates WHERE id = ANY(${templateIds}::uuid[])
+        SELECT id FROM wa_templates WHERE id = ANY(${templateIds}::uuid[]) AND system_key IS NULL
       `
       if (templates.length !== new Set(templateIds).size) throw new Error('INVALID_TEMPLATE')
 

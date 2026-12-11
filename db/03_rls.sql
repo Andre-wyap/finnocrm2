@@ -224,6 +224,18 @@ CREATE POLICY auto_quote_sources_admin ON auto_quote_sources FOR ALL
   USING (current_user_role() = 'admin')
   WITH CHECK (current_user_role() = 'admin');
 
+-- ─── medical_prices ───────────────────────────────────────────────────────────
+
+ALTER TABLE medical_prices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE medical_prices FORCE ROW LEVEL SECURITY;
+CREATE POLICY medical_prices_admin ON medical_prices FOR ALL
+  USING (current_user_role() = 'admin')
+  WITH CHECK (current_user_role() = 'admin');
+
+-- Worker only: no app_user policies or grants.
+ALTER TABLE wa_worker_lock ENABLE ROW LEVEL SECURITY;
+ALTER TABLE wa_worker_lock FORCE ROW LEVEL SECURITY;
+
 -- ─── wa_instances ─────────────────────────────────────────────────────────────
 
 -- A user manages only their own WhatsApp instance; admin sees and manages all.

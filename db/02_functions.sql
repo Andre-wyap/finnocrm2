@@ -44,6 +44,18 @@ CREATE TRIGGER leads_updated_at
   BEFORE UPDATE ON leads
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
+-- A new mobile number hasn't been checked yet.
+CREATE OR REPLACE FUNCTION clear_not_on_whatsapp()
+  RETURNS trigger LANGUAGE plpgsql
+  SET search_path = public, pg_temp
+AS $$ BEGIN NEW.not_on_whatsapp = false; RETURN NEW; END; $$;
+REVOKE ALL ON FUNCTION clear_not_on_whatsapp() FROM PUBLIC;
+
+CREATE TRIGGER leads_clear_not_on_whatsapp
+  BEFORE UPDATE ON leads
+  FOR EACH ROW WHEN (NEW.mobile IS DISTINCT FROM OLD.mobile)
+  EXECUTE FUNCTION clear_not_on_whatsapp();
+
 CREATE TRIGGER auto_quote_sources_updated_at
   BEFORE UPDATE ON auto_quote_sources
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();

@@ -27,7 +27,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
   const rows = await withUser(profile.id, (tx) =>
     tx<WaTemplate[]>`
-      SELECT t.id, t.name, t.body, t.media_id, t.is_active, t.created_by,
+      SELECT t.id, t.name, t.body, t.media_id, t.is_active, t.system_key, t.created_by,
              t.created_at, t.updated_at,
              m.file_name AS media_file_name,
              m.mime_type AS media_mime_type,
@@ -76,7 +76,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       return tx<WaTemplate[]>`
         INSERT INTO wa_templates (name, body, media_id, is_active, created_by)
         VALUES (${name}, ${body}, ${mediaId}::uuid, ${isActive}, ${profile.id}::uuid)
-        RETURNING id, name, body, media_id, is_active, created_by, created_at, updated_at,
+        RETURNING id, name, body, media_id, is_active, system_key, created_by, created_at, updated_at,
                   NULL::text AS media_file_name, NULL::text AS media_mime_type,
                   NULL::integer AS media_size_bytes
       `
@@ -85,7 +85,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // Return the authoritative joined shape, including attachment metadata.
     const [row] = await withUser(profile.id, (tx) =>
       tx<WaTemplate[]>`
-        SELECT t.id, t.name, t.body, t.media_id, t.is_active, t.created_by,
+        SELECT t.id, t.name, t.body, t.media_id, t.is_active, t.system_key, t.created_by,
                t.created_at, t.updated_at,
                m.file_name AS media_file_name,
                m.mime_type AS media_mime_type,

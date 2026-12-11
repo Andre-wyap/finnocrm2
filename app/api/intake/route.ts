@@ -48,6 +48,13 @@ function normalizeDateOfBirth(value: unknown): { value: string | null; error?: s
   return { value: null, error: 'date_of_birth must be YYYY-MM-DD or DD/MM/YYYY' }
 }
 
+/** Forms send "Male" or "Non-smoker" as often as the stored value; anything else is left blank. */
+function normalizeChoice<T extends string>(value: unknown, choices: readonly T[]): T | null {
+  if (typeof value !== 'string') return null
+  const normalized = value.trim().toLowerCase().replace(/[\s-]+/g, '_')
+  return choices.find((choice) => choice === normalized) ?? null
+}
+
 export async function POST(request: NextRequest): Promise<NextResponse> {
   // 1. Shared-secret check — n8n/WordPress must send X-Intake-Secret.
   // Missing server config fails closed so intake never becomes public by accident.
@@ -82,11 +89,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: parsedDateOfBirth.error }, { status: 422 })
   }
   const date_of_birth = parsedDateOfBirth.value
-  const gender = body.gender === 'male' || body.gender === 'female' ? (body.gender as string) : null
-  const smoking_status =
-    body.smoking_status === 'smoker' || body.smoking_status === 'non_smoker'
-      ? (body.smoking_status as string)
-      : null
+  const gender = normalizeChoice(body.gender, ['male', 'female'])
+  const smoking_status = normalizeChoice(body.smoking_status, ['smoker', 'non_smoker'])
   const email = typeof body.email === 'string' && body.email ? body.email.trim() : null
   const source =
     typeof body.source === 'string' && body.source.trim() ? body.source.trim() : 'unknown'
@@ -137,6 +141,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 
   // 5c. Auto quote landing page: its leads go straight to the linked user (§8c).
+  // The worker then sends the quote; intake only marks the lead as pending.
   // A failed lookup must never lose the lead, so it falls back to the pool.
   let autoAssignee: AutoAssignee | null = null
   try {
@@ -153,6 +158,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           full_name, date_of_birth, gender, smoking_status,
           email, mobile, source, team_id, product_interest,
           status, assigned_agent_id, assigned_at, possible_duplicate, raw_payload
+          ${assignee ? tx`, auto_quote_status` : tx``}
         ) VALUES (
           ${full_name},
           ${date_of_birth}::date,
@@ -168,6 +174,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           ${assignee ? new Date() : null}::timestamptz,
           ${possible_duplicate},
           ${JSON.stringify(body)}::jsonb
+          ${assignee ? tx`, 'pending'` : tx``}
         )
         RETURNING id
       `

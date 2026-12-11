@@ -101,6 +101,17 @@ export function nextWhatsAppDailyWindowAt(
   return nextAllowedWhatsAppSendAt(nextLocalMidnight, quietHours)
 }
 
+/** The start of tomorrow in Malaysia, when the daily cap resets. */
+export function nextMytMidnight(now: Date): Date {
+  const parts = mytDateParts(now)
+  return mytTimeToUtc(parts.year, parts.month, parts.day + 1, 0)
+}
+
+/** Random 3 to 8 second gap between two messages from the same number. */
+export function sendGapMs(random: () => number = Math.random): number {
+  return 3000 + Math.floor(random() * 5001)
+}
+
 export function retryBackoffMinutes(attemptNumber: number): number {
   if (attemptNumber <= 1) return 2
   return 5

@@ -33,7 +33,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     tx<{ lead_id: string; template_id: string; instance_name: string }[]>`
       SELECT l.id AS lead_id, t.id AS template_id, wi.instance_name
       FROM leads l
-      JOIN wa_templates t ON t.id = ${templateId}::uuid AND t.is_active = true
+      JOIN wa_templates t ON t.id = ${templateId}::uuid AND t.is_active = true AND t.system_key IS NULL
       JOIN wa_instances wi ON wi.profile_id = ${profile.id}::uuid AND wi.status = 'connected'
       WHERE l.id = ${leadId}::uuid
         AND l.assigned_agent_id = ${profile.id}::uuid

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/auth/admin-guard'
 import { withUser } from '@/lib/db/rls'
 import { isUuid } from '@/lib/validation'
+import { systemTemplateError, type SystemTemplateKey } from '@/lib/auto-quote/quote'
 import type { WaTemplate } from '@/types'
 
 const ALLOWED_MEDIA = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf'])
@@ -42,11 +43,18 @@ export async function PATCH(
   }
 
   try {
-    const row = await withUser(profile.id, async (tx) => {
-      const [existing] = await tx<{ media_id: string | null }[]>`
-        SELECT media_id FROM wa_templates WHERE id = ${id}::uuid FOR UPDATE
+    const row = await withUser<WaTemplate | { error: string } | null>(profile.id, async (tx) => {
+      const [existing] = await tx<{ media_id: string | null; system_key: SystemTemplateKey | null }[]>`
+        SELECT media_id, system_key FROM wa_templates WHERE id = ${id}::uuid FOR UPDATE
       `
       if (!existing) return null
+      if (existing.system_key) {
+        const problem = systemTemplateError(existing.system_key, body)
+        if (problem) return { error: problem }
+        if (existing.system_key === 'quote_thank_you' && file && file.size > 0) {
+          return { error: 'The thank-you message can’t have an attachment' }
+        }
+      }
 
       let mediaId = removeMedia ? null : existing.media_id
       if (file && file.size > 0) {
@@ -74,7 +82,7 @@ export async function PATCH(
       }
 
       const [updated] = await tx<WaTemplate[]>`
-        SELECT t.id, t.name, t.body, t.media_id, t.is_active, t.created_by,
+        SELECT t.id, t.name, t.body, t.media_id, t.is_active, t.system_key, t.created_by,
                t.created_at, t.updated_at,
                m.file_name AS media_file_name,
                m.mime_type AS media_mime_type,
@@ -86,6 +94,7 @@ export async function PATCH(
       return updated
     })
     if (!row) return NextResponse.json({ error: 'Template not found' }, { status: 404 })
+    if ('error' in row) return NextResponse.json({ error: row.error }, { status: 422 })
     return NextResponse.json(row)
   } catch (err) {
     const code = (err as { code?: string }).code
@@ -108,10 +117,11 @@ export async function DELETE(
 
   try {
     const deleted = await withUser(profile.id, async (tx) => {
-      const [existing] = await tx<{ media_id: string | null }[]>`
-        SELECT media_id FROM wa_templates WHERE id = ${id}::uuid FOR UPDATE
+      const [existing] = await tx<{ media_id: string | null; system_key: string | null }[]>`
+        SELECT media_id, system_key FROM wa_templates WHERE id = ${id}::uuid FOR UPDATE
       `
       if (!existing) return false
+      if (existing.system_key) return 'system'
       await tx`DELETE FROM wa_templates WHERE id = ${id}::uuid`
       if (existing.media_id) {
         await tx`
@@ -122,6 +132,12 @@ export async function DELETE(
       }
       return true
     })
+    if (deleted === 'system') {
+      return NextResponse.json(
+        { error: 'This message is used by auto quote. Switch it off instead.' },
+        { status: 409 }
+      )
+    }
     if (!deleted) return NextResponse.json({ error: 'Template not found' }, { status: 404 })
     return NextResponse.json({ ok: true })
   } catch (err) {

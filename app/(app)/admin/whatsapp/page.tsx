@@ -1,9 +1,11 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FileText, Image as ImageIcon, MessageCircle, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useAuth } from '@/lib/auth/context'
 import { apiFetch } from '@/lib/api/client'
+import { SYSTEM_TEMPLATE_PLACEHOLDERS } from '@/lib/auto-quote/quote'
+import { AutoQuoteManager } from '@/components/wa/AutoQuoteManager'
 import { FlowManager } from '@/components/wa/FlowManager'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -19,6 +21,9 @@ const PLACEHOLDERS = [
   '{{product_interest}}',
 ]
 
+const TABS = { templates: 'Templates', flows: 'Flows', auto_quote: 'Auto Quote' } as const
+type Tab = keyof typeof TABS
+
 const EMPTY_FORM = { name: '', body: '', is_active: true }
 
 function formatBytes(bytes: number | null): string {
@@ -29,7 +34,7 @@ function formatBytes(bytes: number | null): string {
 
 export default function WhatsAppAdminPage() {
   const { profile } = useAuth()
-  const [templates, setTemplates] = useState<WaTemplate[]>([])
+  const [allTemplates, setTemplates] = useState<WaTemplate[]>([])
   const [loading, setLoading] = useState(true)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<WaTemplate | null>(null)
@@ -41,8 +46,11 @@ export default function WhatsAppAdminPage() {
   const [deleteTarget, setDeleteTarget] = useState<WaTemplate | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState('')
-  const [activeTab, setActiveTab] = useState<'templates' | 'flows'>('templates')
+  const [activeTab, setActiveTab] = useState<Tab>('templates')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  // Auto quote's own messages live in their tab, never in the normal library or flows.
+  const templates = useMemo(() => allTemplates.filter((item) => !item.system_key), [allTemplates])
+  const quoteTemplates = useMemo(() => allTemplates.filter((item) => item.system_key), [allTemplates])
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -154,7 +162,7 @@ export default function WhatsAppAdminPage() {
             <h1 className="text-2xl font-bold text-text-primary">WhatsApp Automation</h1>
           </div>
           <p className="text-sm text-text-secondary mt-1">
-            Manage reusable messages and timed follow-up flows.
+            Manage reusable messages, timed follow-up flows and the auto quote.
           </p>
         </div>
         {activeTab === 'templates' && (
@@ -165,22 +173,24 @@ export default function WhatsAppAdminPage() {
       </div>
 
       <div className="flex gap-1 border-b border-border">
-        {(['templates', 'flows'] as const).map((tab) => (
+        {(Object.keys(TABS) as Tab[]).map((tab) => (
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
-            className={`border-b-2 px-4 py-2.5 text-sm font-semibold capitalize transition-colors ${
+            className={`border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors ${
               activeTab === tab
                 ? 'border-finno-500 text-finno-500'
                 : 'border-transparent text-text-secondary hover:text-text-primary'
             }`}
           >
-            {tab}
+            {TABS[tab]}
           </button>
         ))}
       </div>
 
-      {activeTab === 'flows' ? (
+      {activeTab === 'auto_quote' ? (
+        <AutoQuoteManager templates={quoteTemplates} onEditTemplate={openEdit} />
+      ) : activeTab === 'flows' ? (
         <FlowManager templates={templates} />
       ) : loading ? (
           <Card className="py-12 text-center text-sm text-text-secondary">Loading…</Card>
@@ -270,7 +280,10 @@ export default function WhatsAppAdminPage() {
               className="w-full rounded-button border border-border bg-surface-base px-3 py-2.5 text-sm text-text-primary focus:outline-none focus:border-finno-500 focus:ring-3 focus:ring-finno-500/15 resize-y"
             />
             <div className="flex flex-wrap gap-1.5 mt-2">
-              {PLACEHOLDERS.map((placeholder) => (
+              {(editing?.system_key
+                ? SYSTEM_TEMPLATE_PLACEHOLDERS[editing.system_key].map((key) => `{{${key}}}`)
+                : PLACEHOLDERS
+              ).map((placeholder) => (
                 <button
                   type="button"
                   key={placeholder}
@@ -284,9 +297,11 @@ export default function WhatsAppAdminPage() {
             <p className="text-xs text-text-secondary mt-1 text-right">{form.body.length}/4096</p>
           </div>
 
-          <div>
+          {editing?.system_key !== 'quote_thank_you' && <div>
             <label className="block text-sm font-medium text-text-primary mb-1.5">
-              Attachment <span className="font-normal text-text-secondary">(optional)</span>
+              {editing?.system_key
+                ? <>Brochure <span className="font-normal text-text-secondary">(clients see this file name)</span></>
+                : <>Attachment <span className="font-normal text-text-secondary">(optional)</span></>}
             </label>
             {editing?.media_file_name && !removeMedia && !file && (
               <div className="flex items-center gap-2 mb-2 text-sm text-text-secondary">
@@ -311,7 +326,7 @@ export default function WhatsAppAdminPage() {
               className="block w-full text-sm text-text-secondary file:mr-3 file:rounded-button file:border-0 file:bg-finno-500/10 file:px-3 file:py-2 file:text-sm file:font-semibold file:text-finno-500"
             />
             <p className="text-xs text-text-secondary mt-1">JPG, PNG, WebP, or PDF · maximum 10 MB</p>
-          </div>
+          </div>}
 
           <label className="flex items-center gap-2 text-sm text-text-primary">
             <input
@@ -320,7 +335,7 @@ export default function WhatsAppAdminPage() {
               onChange={(event) => setForm((current) => ({ ...current, is_active: event.target.checked }))}
               className="rounded border-border"
             />
-            Active and available to agents
+            {editing?.system_key ? 'On: auto quote can send this message' : 'Active and available to agents'}
           </label>
 
           {formError && <p className="text-sm text-red-500">{formError}</p>}
