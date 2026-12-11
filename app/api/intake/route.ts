@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import intakeSql from '@/lib/db/intake'
+import { findAutoAssignee, type AutoAssignee } from '@/lib/auto-quote/assignee'
 
 const VALID_PRODUCTS = ['medical', 'critical_illness', 'life', 'personal_accident'] as const
 type ValidProduct = (typeof VALID_PRODUCTS)[number]
@@ -135,36 +136,73 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: 'Database error' }, { status: 500 })
   }
 
+  // 5c. Auto quote landing page: its leads go straight to the linked user (§8c).
+  // A failed lookup must never lose the lead, so it falls back to the pool.
+  let autoAssignee: AutoAssignee | null = null
+  try {
+    autoAssignee = await findAutoAssignee(intakeSql, source)
+  } catch (err) {
+    console.error('[intake] auto-assign lookup failed, using the pool:', err)
+  }
+
   // 6. Insert — intake_role has BYPASSRLS so no SET LOCAL needed
+  const insertLead = (assignee: AutoAssignee | null): Promise<string> =>
+    intakeSql.begin(async (tx) => {
+      const [row] = await tx<{ id: string }[]>`
+        INSERT INTO leads (
+          full_name, date_of_birth, gender, smoking_status,
+          email, mobile, source, team_id, product_interest,
+          status, assigned_agent_id, assigned_at, possible_duplicate, raw_payload
+        ) VALUES (
+          ${full_name},
+          ${date_of_birth}::date,
+          ${gender}::gender,
+          ${smoking_status}::smoking_status,
+          ${email},
+          ${mobile},
+          ${source},
+          ${assignee ? assignee.team_id : team_id}::uuid,
+          ${tx.array(product_interest)}::product[],
+          ${assignee ? 'lead' : 'unassigned'}::lead_status,
+          ${assignee?.id ?? null}::uuid,
+          ${assignee ? new Date() : null}::timestamptz,
+          ${possible_duplicate},
+          ${JSON.stringify(body)}::jsonb
+        )
+        RETURNING id
+      `
+      if (assignee) {
+        await tx`
+          INSERT INTO activities (lead_id, user_id, type, content)
+          VALUES (
+            ${row.id}::uuid, NULL, 'assignment',
+            ${`Auto-assigned to ${assignee.full_name} (source ${source})`}
+          )
+        `
+      }
+      return row.id
+    })
+
   let leadId: string
   try {
-    const [row] = await intakeSql<{ id: string }[]>`
-      INSERT INTO leads (
-        full_name, date_of_birth, gender, smoking_status,
-        email, mobile, source, team_id, product_interest,
-        status, assigned_agent_id, possible_duplicate, raw_payload
-      ) VALUES (
-        ${full_name},
-        ${date_of_birth}::date,
-        ${gender}::gender,
-        ${smoking_status}::smoking_status,
-        ${email},
-        ${mobile},
-        ${source},
-        ${team_id}::uuid,
-        ${intakeSql.array(product_interest)}::product[],
-        'unassigned',
-        NULL,
-        ${possible_duplicate},
-        ${JSON.stringify(body)}::jsonb
-      )
-      RETURNING id
-    `
-    leadId = row.id
+    try {
+      leadId = await insertLead(autoAssignee)
+    } catch (err) {
+      if (!autoAssignee) throw err
+      console.error('[intake] auto-assign failed, saving to the pool:', err)
+      autoAssignee = null
+      leadId = await insertLead(null)
+    }
   } catch (err) {
     console.error('[intake] insert failed:', err)
     return NextResponse.json({ error: 'Database error' }, { status: 500 })
   }
 
-  return NextResponse.json({ ok: true, id: leadId, team_id, possible_duplicate })
+  return NextResponse.json({
+    ok: true,
+    id: leadId,
+    team_id: autoAssignee ? autoAssignee.team_id : team_id,
+    possible_duplicate,
+    auto_assigned: autoAssignee !== null,
+  })
 }

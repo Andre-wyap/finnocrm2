@@ -34,6 +34,13 @@ export interface TeamSource {
   created_at: string
 }
 
+/** The one landing page whose leads are auto-assigned to one user (§8c). */
+export interface AutoQuoteLink {
+  source: string
+  profile_id: string
+  is_active: boolean
+}
+
 export interface Profile {
   id: string
   firebase_uid: string
@@ -161,7 +168,7 @@ export interface Lead {
 export interface Activity {
   id: string
   lead_id: string
-  user_id: string
+  user_id: string | null // null = done by the system
   type: ActivityType
   content: string | null
   field_name: string | null

@@ -91,6 +91,12 @@ export async function PATCH(
   await withUser(adminProfile.id, async (tx) => {
     await tx`UPDATE profiles SET ${tx(updates)} WHERE id = ${id}::uuid`
 
+    // Auto quote needs an active user with WhatsApp. Switch it off here so the
+    // landing page's leads go to the unassigned pool instead (§8c).
+    if (body.is_active === false || body.wa_enabled === false) {
+      await tx`UPDATE auto_quote_sources SET is_active = false WHERE profile_id = ${id}::uuid`
+    }
+
     // Keep teams.subadmin_id in sync when a team leader is assigned, moved,
     // demoted, or deactivated.
     const newRole = body.role ?? existing.role

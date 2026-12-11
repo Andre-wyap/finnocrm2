@@ -18,6 +18,7 @@ DROP TABLE IF EXISTS wa_media     CASCADE;
 DROP TABLE IF EXISTS wa_instances CASCADE;
 DROP TABLE IF EXISTS activities   CASCADE;
 DROP TABLE IF EXISTS leads        CASCADE;
+DROP TABLE IF EXISTS auto_quote_sources CASCADE;
 DROP TABLE IF EXISTS team_sources CASCADE;
 DROP TABLE IF EXISTS profiles     CASCADE;
 DROP TABLE IF EXISTS teams        CASCADE;
@@ -76,6 +77,17 @@ CREATE TABLE team_sources (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- The auto quote landing page and the one user who receives its leads (§8c)
+CREATE TABLE auto_quote_sources (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  source     text NOT NULL UNIQUE CHECK (length(trim(source)) > 0),
+  profile_id uuid NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  is_active  boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX idx_auto_quote_sources_single ON auto_quote_sources ((true));  -- one row at most
+
 CREATE TABLE leads (
   id                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   full_name          text NOT NULL,
@@ -105,7 +117,7 @@ CREATE TABLE leads (
 CREATE TABLE activities (
   id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   lead_id      uuid NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
-  user_id      uuid NOT NULL REFERENCES profiles(id) ON DELETE RESTRICT,
+  user_id      uuid REFERENCES profiles(id) ON DELETE RESTRICT,  -- NULL = done by the system
   type         activity_type NOT NULL,
   content      text,
   field_name   text,
@@ -219,11 +231,12 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON profiles     TO app_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON leads        TO app_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON activities   TO app_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON team_sources TO app_user;
+GRANT SELECT, INSERT, UPDATE, DELETE ON auto_quote_sources TO app_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON wa_instances TO app_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON wa_media, wa_templates TO app_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON wa_flows, wa_flow_steps, wa_flow_runs TO app_user;
 GRANT SELECT, INSERT ON leads TO intake_role;
-GRANT SELECT ON team_sources TO intake_role;
+GRANT SELECT ON team_sources, auto_quote_sources TO intake_role;
 GRANT SELECT ON profiles, wa_instances, wa_templates, wa_media TO intake_role;
 GRANT SELECT ON wa_flows, wa_flow_steps, wa_flow_runs TO intake_role;
 GRANT INSERT, UPDATE ON wa_flow_runs TO intake_role;
@@ -277,6 +290,10 @@ AS $$ BEGIN NEW.updated_at = now(); RETURN NEW; END; $$;
 
 CREATE TRIGGER leads_updated_at
   BEFORE UPDATE ON leads
+  FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+CREATE TRIGGER auto_quote_sources_updated_at
+  BEFORE UPDATE ON auto_quote_sources
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
 CREATE TRIGGER wa_instances_updated_at
@@ -363,6 +380,7 @@ ALTER TABLE profiles     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE activities   ENABLE ROW LEVEL SECURITY;
 ALTER TABLE teams        ENABLE ROW LEVEL SECURITY;
 ALTER TABLE team_sources ENABLE ROW LEVEL SECURITY;
+ALTER TABLE auto_quote_sources ENABLE ROW LEVEL SECURITY;
 ALTER TABLE wa_instances ENABLE ROW LEVEL SECURITY;
 ALTER TABLE wa_media     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE wa_templates ENABLE ROW LEVEL SECURITY;
@@ -376,6 +394,7 @@ ALTER TABLE profiles     FORCE ROW LEVEL SECURITY;
 ALTER TABLE activities   FORCE ROW LEVEL SECURITY;
 ALTER TABLE teams        FORCE ROW LEVEL SECURITY;
 ALTER TABLE team_sources FORCE ROW LEVEL SECURITY;
+ALTER TABLE auto_quote_sources FORCE ROW LEVEL SECURITY;
 ALTER TABLE wa_instances FORCE ROW LEVEL SECURITY;
 ALTER TABLE wa_media     FORCE ROW LEVEL SECURITY;
 ALTER TABLE wa_templates FORCE ROW LEVEL SECURITY;
@@ -489,6 +508,10 @@ CREATE POLICY team_sources_select ON team_sources FOR SELECT USING (
 CREATE POLICY team_sources_insert ON team_sources FOR INSERT WITH CHECK (current_user_role() = 'admin');
 CREATE POLICY team_sources_update ON team_sources FOR UPDATE USING (current_user_role() = 'admin');
 CREATE POLICY team_sources_delete ON team_sources FOR DELETE USING (current_user_role() = 'admin');
+
+CREATE POLICY auto_quote_sources_admin ON auto_quote_sources FOR ALL
+  USING (current_user_role() = 'admin')
+  WITH CHECK (current_user_role() = 'admin');
 
 CREATE POLICY wa_instances_select ON wa_instances FOR SELECT USING (
   profile_id = current_user_id() OR current_user_role() = 'admin'

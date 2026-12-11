@@ -8,6 +8,7 @@ ALTER TABLE profiles     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE activities   ENABLE ROW LEVEL SECURITY;
 ALTER TABLE teams        ENABLE ROW LEVEL SECURITY;
 ALTER TABLE team_sources ENABLE ROW LEVEL SECURITY;
+ALTER TABLE auto_quote_sources ENABLE ROW LEVEL SECURITY;
 ALTER TABLE wa_instances ENABLE ROW LEVEL SECURITY;
 ALTER TABLE wa_media     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE wa_templates ENABLE ROW LEVEL SECURITY;
@@ -22,6 +23,7 @@ ALTER TABLE profiles     FORCE ROW LEVEL SECURITY;
 ALTER TABLE activities   FORCE ROW LEVEL SECURITY;
 ALTER TABLE teams        FORCE ROW LEVEL SECURITY;
 ALTER TABLE team_sources FORCE ROW LEVEL SECURITY;
+ALTER TABLE auto_quote_sources FORCE ROW LEVEL SECURITY;
 ALTER TABLE wa_instances FORCE ROW LEVEL SECURITY;
 ALTER TABLE wa_media     FORCE ROW LEVEL SECURITY;
 ALTER TABLE wa_templates FORCE ROW LEVEL SECURITY;
@@ -215,6 +217,12 @@ CREATE POLICY team_sources_update ON team_sources FOR UPDATE USING (
 CREATE POLICY team_sources_delete ON team_sources FOR DELETE USING (
   current_user_role() = 'admin'
 );
+
+-- ─── auto_quote_sources ───────────────────────────────────────────────────────
+
+CREATE POLICY auto_quote_sources_admin ON auto_quote_sources FOR ALL
+  USING (current_user_role() = 'admin')
+  WITH CHECK (current_user_role() = 'admin');
 
 -- ─── wa_instances ─────────────────────────────────────────────────────────────
 

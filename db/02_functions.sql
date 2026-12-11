@@ -44,6 +44,10 @@ CREATE TRIGGER leads_updated_at
   BEFORE UPDATE ON leads
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
+CREATE TRIGGER auto_quote_sources_updated_at
+  BEFORE UPDATE ON auto_quote_sources
+  FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
 CREATE TRIGGER wa_instances_updated_at
   BEFORE UPDATE ON wa_instances
   FOR EACH ROW EXECUTE FUNCTION set_updated_at();

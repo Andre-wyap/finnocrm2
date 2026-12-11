@@ -10,7 +10,7 @@ import { Card } from '@/components/ui/card'
 import { Dialog } from '@/components/ui/dialog'
 import { RoleBadge } from '@/components/ui/badge'
 import { Mail, Plus, Pencil, Trash2, Users, X } from 'lucide-react'
-import type { Role, TeamSource } from '@/types'
+import type { AutoQuoteLink, Role, TeamSource, WaInstanceStatus } from '@/types'
 
 type UserRow = {
   id: string
@@ -22,6 +22,7 @@ type UserRow = {
   team_name: string | null
   is_active: boolean
   wa_enabled: boolean
+  wa_status: WaInstanceStatus | null
   created_at: string
 }
 
@@ -61,6 +62,14 @@ export default function ManageUsersPage() {
   const [sourceError, setSourceError]     = useState('')
   const [sourceSubmitting, setSourceSubmitting] = useState(false)
 
+  const [autoQuote, setAutoQuote] = useState<AutoQuoteLink | null>(null)
+  const [autoQuoteTarget, setAutoQuoteTarget] = useState<UserRow | null>(null)
+  const [autoQuoteSource, setAutoQuoteSource] = useState('')
+  const [autoQuoteError, setAutoQuoteError] = useState('')
+  const [autoQuoteSaving, setAutoQuoteSaving] = useState(false)
+  // Deactivating this user, or turning off their WhatsApp, also stops auto quote.
+  const [stopAutoQuote, setStopAutoQuote] = useState<{ user: UserRow; action: 'active' | 'whatsapp' } | null>(null)
+
   const [form, setForm] = useState(EMPTY_USER)
   const [teamName, setTeamName] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -76,12 +85,14 @@ export default function ManageUsersPage() {
 
   const load = useCallback(async () => {
     setLoading(true)
-    const [u, t] = await Promise.all([
+    const [u, t, q] = await Promise.all([
       apiFetch('/api/admin/users').then((r) => r.json()),
       apiFetch('/api/admin/teams').then((r) => r.json()),
+      apiFetch('/api/admin/auto-quote').then((r) => (r.ok ? r.json() : null)).catch(() => null),
     ])
     setUsers(Array.isArray(u) ? u : [])
     setTeams(Array.isArray(t) ? t : [])
+    setAutoQuote(q)
 
     setLoading(false)
   }, [])
@@ -200,6 +211,51 @@ export default function ManageUsersPage() {
       body: JSON.stringify({ wa_enabled: !u.wa_enabled }),
     })
     await load()
+  }
+
+  // ── Auto quote (one landing page → one user) ────────────────────────────────
+
+  const holdsAutoQuote = (u: UserRow) => !!autoQuote?.is_active && autoQuote.profile_id === u.id
+  const autoQuoteHolder = autoQuote?.is_active
+    ? users.find((u) => u.id === autoQuote.profile_id) ?? null
+    : null
+
+  function openAutoQuote(u: UserRow) {
+    setAutoQuoteTarget(u)
+    setAutoQuoteSource(autoQuote?.source ?? '')
+    setAutoQuoteError('')
+  }
+
+  async function saveAutoQuote(on: boolean) {
+    if (!autoQuoteTarget) return
+    setAutoQuoteError('')
+    setAutoQuoteSaving(true)
+    try {
+      const res = await apiFetch('/api/admin/auto-quote', on
+        ? {
+            method: 'PUT',
+            body: JSON.stringify({ profile_id: autoQuoteTarget.id, source: autoQuoteSource }),
+          }
+        : { method: 'DELETE' })
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        setAutoQuoteError(data.error ?? 'Failed to save auto quote.')
+        return
+      }
+      setAutoQuoteTarget(null)
+      await load()
+    } catch {
+      setAutoQuoteError('Network error — please try again.')
+    } finally {
+      setAutoQuoteSaving(false)
+    }
+  }
+
+  async function confirmStopAutoQuote() {
+    if (!stopAutoQuote) return
+    const { user, action } = stopAutoQuote
+    setStopAutoQuote(null)
+    await (action === 'active' ? handleToggleActive(user) : handleToggleWhatsApp(user))
   }
 
   async function handleResendInvite(u: UserRow) {
@@ -362,7 +418,7 @@ export default function ManageUsersPage() {
           </Button>
         </div>
 
-        <Card className="p-0 overflow-hidden">
+        <Card className="p-0 overflow-x-auto">
           {loading ? (
             <div className="py-12 text-center text-text-secondary text-sm">Loading…</div>
           ) : users.length === 0 ? (
@@ -377,6 +433,7 @@ export default function ManageUsersPage() {
                   <th className="px-5 py-3 text-left">Team</th>
                   <th className="px-5 py-3 text-left">Status</th>
                   <th className="px-5 py-3 text-left">WhatsApp</th>
+                  <th className="px-5 py-3 text-left">Auto Quote</th>
                   <th className="px-5 py-3" />
                 </tr>
               </thead>
@@ -389,7 +446,10 @@ export default function ManageUsersPage() {
                     <td className="px-5 py-3 text-text-secondary">{u.team_name ?? '—'}</td>
                     <td className="px-5 py-3">
                       <button
-                        onClick={() => handleToggleActive(u)}
+                        onClick={() =>
+                          u.is_active && holdsAutoQuote(u)
+                            ? setStopAutoQuote({ user: u, action: 'active' })
+                            : handleToggleActive(u)}
                         className={`text-xs font-semibold px-2.5 py-0.5 rounded-pill transition-colors ${
                           u.is_active
                             ? 'bg-green-100 text-green-700 hover:bg-red-100 hover:text-red-600'
@@ -402,7 +462,10 @@ export default function ManageUsersPage() {
                     </td>
                     <td className="px-5 py-3">
                       <button
-                        onClick={() => handleToggleWhatsApp(u)}
+                        onClick={() =>
+                          u.wa_enabled && holdsAutoQuote(u)
+                            ? setStopAutoQuote({ user: u, action: 'whatsapp' })
+                            : handleToggleWhatsApp(u)}
                         className={`text-xs font-semibold px-2.5 py-0.5 rounded-pill transition-colors ${
                           u.wa_enabled
                             ? 'bg-teal-100 text-teal-700 hover:bg-gray-100 hover:text-gray-500'
@@ -412,6 +475,29 @@ export default function ManageUsersPage() {
                       >
                         {u.wa_enabled ? 'Enabled' : 'Off'}
                       </button>
+                    </td>
+                    <td className="px-5 py-3">
+                      <button
+                        onClick={() => openAutoQuote(u)}
+                        disabled={!holdsAutoQuote(u) && (!u.is_active || !u.wa_enabled)}
+                        className={`text-xs font-semibold px-2.5 py-0.5 rounded-pill transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                          holdsAutoQuote(u)
+                            ? 'bg-teal-100 text-teal-700 hover:bg-teal-200'
+                            : 'bg-gray-100 text-gray-500 enabled:hover:bg-teal-100 enabled:hover:text-teal-700'
+                        }`}
+                        title={
+                          holdsAutoQuote(u)
+                            ? `Receives leads from ${autoQuote?.source}`
+                            : !u.is_active || !u.wa_enabled
+                              ? 'The user must be active with WhatsApp enabled first'
+                              : 'Click to send the auto quote page’s leads to this user'
+                        }
+                      >
+                        {holdsAutoQuote(u) ? 'On' : 'Off'}
+                      </button>
+                      {holdsAutoQuote(u) && u.wa_status !== 'connected' && (
+                        <p className="text-xs text-amber-600 mt-1">Number not connected</p>
+                      )}
                     </td>
                     <td className="px-5 py-3 text-right">
                       <div className="flex items-center justify-end gap-1">
@@ -608,6 +694,73 @@ export default function ManageUsersPage() {
           <Button className="w-full" onClick={() => setResendTarget(null)}>
             Done
           </Button>
+        </div>
+      </Dialog>
+
+      {/* Auto quote dialog */}
+      <Dialog open={!!autoQuoteTarget} onClose={() => setAutoQuoteTarget(null)} title="Auto Quote">
+        {autoQuoteTarget && (
+          <form onSubmit={(e) => { e.preventDefault(); saveAutoQuote(true) }} className="space-y-4">
+            <p className="text-sm text-text-secondary">
+              New leads from this landing page are assigned to{' '}
+              <span className="font-semibold text-text-primary">{autoQuoteTarget.full_name}</span> automatically.
+            </p>
+            <Input
+              label="Landing Page Source"
+              required
+              maxLength={100}
+              value={autoQuoteSource}
+              onChange={(e) => setAutoQuoteSource(e.target.value)}
+              placeholder="e.g. medical-auto-quote"
+            />
+            <p className="text-xs text-text-secondary -mt-2">
+              Must match the source sent by the landing page’s form exactly.
+            </p>
+            {autoQuoteHolder && autoQuoteHolder.id !== autoQuoteTarget.id && (
+              <p className="rounded-button bg-amber-50 border border-amber-200 p-3 text-sm text-amber-800">
+                {autoQuoteHolder.full_name} receives these leads now. Saving moves new leads to{' '}
+                {autoQuoteTarget.full_name}. Existing leads stay where they are.
+              </p>
+            )}
+            {autoQuoteTarget.wa_status !== 'connected' && (
+              <p className="rounded-button bg-amber-50 border border-amber-200 p-3 text-sm text-amber-800">
+                {autoQuoteTarget.full_name}’s WhatsApp number isn’t connected. They can connect it on their Profile page.
+              </p>
+            )}
+            {autoQuoteError && <p className="text-sm text-red-500">{autoQuoteError}</p>}
+            <div className="flex gap-3 pt-1">
+              <Button type="submit" loading={autoQuoteSaving} className="flex-1">
+                {holdsAutoQuote(autoQuoteTarget)
+                  ? 'Save Changes'
+                  : autoQuoteHolder
+                    ? `Move to ${autoQuoteTarget.full_name}`
+                    : 'Turn On'}
+              </Button>
+              {holdsAutoQuote(autoQuoteTarget) && (
+                <Button type="button" variant="outline" disabled={autoQuoteSaving} onClick={() => saveAutoQuote(false)}>
+                  Turn Off
+                </Button>
+              )}
+              <Button type="button" variant="ghost" onClick={() => setAutoQuoteTarget(null)}>Cancel</Button>
+            </div>
+          </form>
+        )}
+      </Dialog>
+
+      {/* Stop auto quote confirmation */}
+      <Dialog open={!!stopAutoQuote} onClose={() => setStopAutoQuote(null)} title="This Also Stops Auto Quote">
+        <div className="space-y-4">
+          <p className="text-sm text-text-secondary">
+            <span className="font-semibold text-text-primary">{stopAutoQuote?.user.full_name}</span> receives the leads
+            from <span className="font-semibold text-text-primary">{autoQuote?.source}</span>. If you continue, new leads
+            from that page go to the unassigned pool until you turn auto quote on again.
+          </p>
+          <div className="flex gap-3 pt-1">
+            <Button type="button" className="flex-1" onClick={confirmStopAutoQuote}>
+              {stopAutoQuote?.action === 'active' ? 'Deactivate User' : 'Turn Off WhatsApp'}
+            </Button>
+            <Button type="button" variant="ghost" onClick={() => setStopAutoQuote(null)}>Cancel</Button>
+          </div>
         </div>
       </Dialog>
 

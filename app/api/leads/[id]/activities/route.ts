@@ -31,7 +31,7 @@ export async function GET(
     tx<ActivityRow[]>`
       SELECT a.id, a.type, a.content, a.field_name, a.old_value, a.new_value,
              a.created_at,
-             p.full_name AS actor_name
+             CASE WHEN a.user_id IS NULL THEN 'System' ELSE p.full_name END AS actor_name
       FROM activities a
       LEFT JOIN profiles p ON p.id = a.user_id
       WHERE a.lead_id = ${id}::uuid

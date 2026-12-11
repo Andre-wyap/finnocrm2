@@ -4,7 +4,7 @@ import { withUser } from '@/lib/db/rls'
 import { adminAuth } from '@/lib/firebase/admin'
 import { createInviteLink, getInviteExpiryHours } from '@/lib/invites'
 import { isUuid } from '@/lib/validation'
-import type { Role } from '@/types'
+import type { Role, WaInstanceStatus } from '@/types'
 
 const VALID_ROLES = new Set<Role>(['agent', 'team_leader', 'subadmin', 'admin'])
 const TEAM_LEADER_ROLES = new Set<Role>(['team_leader', 'subadmin', 'admin'])
@@ -24,12 +24,15 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       team_name: string | null
       is_active: boolean
       wa_enabled: boolean
+      wa_status: WaInstanceStatus | null
       created_at: string
     }[]>`
       SELECT p.id, p.full_name, p.email, p.phone, p.role,
-             p.team_id, t.name AS team_name, p.is_active, p.wa_enabled, p.created_at
+             p.team_id, t.name AS team_name, p.is_active, p.wa_enabled,
+             wi.status AS wa_status, p.created_at
       FROM profiles p
       LEFT JOIN teams t ON t.id = p.team_id
+      LEFT JOIN wa_instances wi ON wi.profile_id = p.id
       ORDER BY p.created_at
     `
   )
