@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/auth/admin-guard'
 import { withUser } from '@/lib/db/rls'
+import intakeSql from '@/lib/db/intake'
 import { isUuid } from '@/lib/validation'
+import { markQuoteSent } from '@/lib/wa/chat-lead'
 import { recordQuote, settleSuggestion } from '@/lib/wa/chats'
 import { sendBrochure, sendReply } from '@/lib/wa/reply'
 
@@ -34,7 +36,12 @@ export async function POST(
     if (quote) {
       await withUser(profile.id, (tx) => recordQuote(tx, id, quote, profile))
         .catch((err: { code?: string }) => console.error('[wa/messages] quote sent, but not noted on the lead:', err?.code))
-      const warning = quote.brochure && await sendBrochure(profile.id, id, quote.brochure.template_id)
+      await markQuoteSent(intakeSql, id, quote)
+        .catch((err: { code?: string }) => console.error('[wa/messages] quote sent, but still open:', err?.code))
+      let warning: string | null = null
+      for (const brochure of quote.brochures) {
+        warning = (await sendBrochure(profile.id, id, brochure.template_id)) ?? warning
+      }
       if (warning) return NextResponse.json({ ok: true, warning }, { status: 201 })
     }
   }

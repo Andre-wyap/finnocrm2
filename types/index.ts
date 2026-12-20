@@ -146,18 +146,28 @@ export interface WaSuggestion {
   quote: WaQuoteDetails | null
 }
 
-/** What a quote in a chat was worked out from. */
+/** What a quote, or a question about one, was worked out from. */
 export interface WaQuoteDetails {
-  date_of_birth: string
-  gender: 'male' | 'female'
-  /** Null for a child, who is never priced as a smoker. */
-  smoker: boolean | null
-  age: number
-  plan: string
-  monthly: number
-  brochure: { template_id: string; file_name: string } | null
-  /** Details the client typed, saved on the lead when the quote is sent. */
+  /** Everyone quoted in this message. Empty for a question. */
+  people: {
+    key: string
+    label: string
+    date_of_birth: string
+    gender: 'male' | 'female'
+    /** Null for a child, who is never priced as a smoker. */
+    smoker: boolean | null
+    age: number
+    plan: string
+    monthly: number
+  }[]
+  /** Each brochure once, sent after the message. */
+  brochures: { template_id: string; file_name: string }[]
+  /** The client's own details as they typed them, saved on their lead when this is sent. */
   from_chat: { date_of_birth?: string; gender?: 'male' | 'female'; smoking_status?: 'smoker' | 'non_smoker' }
+  /** Whether it asks for their name or mobile number. */
+  asks: { name: boolean; phone: boolean }
+  /** The number is already another agent's lead. */
+  other_agent: boolean
 }
 
 export interface WaMedia {

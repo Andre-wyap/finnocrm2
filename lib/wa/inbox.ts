@@ -92,6 +92,8 @@ async function mergeChats(tx: TransactionSql, keep: ChatRow, extra: ChatRow): Pr
       matched_by = CASE WHEN lead_id IS NULL THEN ${old.matched_by} ELSE matched_by END,
       lead_id = COALESCE(lead_id, ${old.lead_id}::uuid),
       quote_state = COALESCE(quote_state, ${old.quote_state}),
+      quote_info = COALESCE(quote_info, ${old.quote_info ? tx.json(old.quote_info) : null}),
+      quote_remark_id = COALESCE(quote_remark_id, ${old.quote_remark_id}::uuid),
       last_in_at = GREATEST(last_in_at, ${old.last_in_at}::timestamptz),
       last_out_at = GREATEST(last_out_at, ${old.last_out_at}::timestamptz),
       -- The moved messages may not have been read yet, so Claude looks again.

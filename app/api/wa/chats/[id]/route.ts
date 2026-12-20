@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/auth/admin-guard'
+import intakeSql from '@/lib/db/intake'
 import { withUser } from '@/lib/db/rls'
 import { isUuid } from '@/lib/validation'
+import { updateQuoteInfo } from '@/lib/wa/chat-lead'
 import { getChat, getMessages, getSuggestion, linkChat } from '@/lib/wa/chats'
 
 type Params = { params: Promise<{ id: string }> }
@@ -44,5 +46,10 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
 
   const linked = await withUser(profile.id, (tx) => linkChat(tx, id, leadId, 'user'))
   if (!linked) return NextResponse.json({ error: 'You can’t link this chat to that lead.' }, { status: 404 })
+  if (leadId) {
+    // Family details gathered before there was a lead now go on it.
+    await updateQuoteInfo(intakeSql, id, (info) => ({ ...info, lead_created: false }))
+      .catch((err: { code?: string }) => console.error('[wa/chats] family remark not added:', err?.code))
+  }
   return NextResponse.json({ ok: true })
 }

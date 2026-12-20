@@ -93,10 +93,12 @@ export async function getMessages(tx: TransactionSql, chatId: string, limit: num
 /** Only while it still answers the newest message. Answers must still be approved and unchanged; quotes last a day. */
 export async function getSuggestion(tx: TransactionSql, chatId: string): Promise<WaSuggestion | null> {
   const [row] = await tx<WaSuggestion[]>`
-    SELECT s.id, COALESCE(r.topic, 'Quote') AS topic, s.body_rendered AS body, s.quote_payload AS quote
+    SELECT s.id, COALESCE(r.topic, CASE s.kind WHEN 'quote' THEN 'Quote' ELSE 'Details Needed' END) AS topic,
+           s.body_rendered AS body, s.quote_payload AS quote
     FROM wa_suggestions s LEFT JOIN wa_common_replies r ON r.id = s.reply_id
     WHERE s.chat_id = ${chatId}::uuid AND s.status = 'new'
-      AND CASE WHEN s.kind = 'quote' THEN s.created_at > now() - interval '24 hours'
+      AND CASE WHEN s.kind <> 'common_reply' THEN
+                 s.created_at > now() - interval '24 hours' AND s.quote_payload->'people' IS NOT NULL
                ELSE r.status = 'approved' AND r.is_active AND r.updated_at <= s.created_at END
       AND s.message_id = (
         SELECT id FROM wa_messages
@@ -129,13 +131,15 @@ export async function recordQuote(
     WHERE c.id = ${chatId}::uuid AND l.assigned_agent_id = ${user.id}::uuid
   `
   if (!lead) return
+  if (quote.people.length === 0) return
   if (Object.keys(quote.from_chat).length > 0) {
     await tx`UPDATE leads SET ${tx(quote.from_chat)} WHERE id = ${lead.id}::uuid`
   }
   await tx`
     INSERT INTO activities (lead_id, user_id, type, content)
     VALUES (${lead.id}::uuid, ${user.id}::uuid, 'wa_message',
-            ${`WhatsApp quote (${quote.plan}, RM ${formatAmount(quote.monthly)}/month) sent by ${user.full_name}`})
+            ${`WhatsApp quote sent by ${user.full_name}. ${quote.people
+              .map((person) => `${person.label}: ${person.plan}, RM ${formatAmount(person.monthly)}/month`).join('; ')}`})
   `
 }
 

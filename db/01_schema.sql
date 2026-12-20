@@ -236,6 +236,8 @@ CREATE TABLE wa_chats (
   last_out_at       timestamptz,
   claude_checked_at timestamptz,            -- Claude has read messages saved up to here
   suggested_message_id uuid,                -- last client message looked at for a suggestion
+  quote_info        jsonb,                  -- who wants a quote, and what's known about them
+  quote_remark_id   uuid REFERENCES activities(id) ON DELETE SET NULL,  -- the family remark on the lead
   archived_at       timestamptz,
   archive_reason    text CHECK (archive_reason IN ('user_removed', 'manual')),
   created_at        timestamptz NOT NULL DEFAULT now(),
@@ -392,6 +394,8 @@ GRANT SELECT ON medical_prices TO intake_role;
 GRANT SELECT, UPDATE ON wa_worker_lock TO intake_role;
 GRANT UPDATE (status, connected_at, status_checked_at) ON wa_instances TO intake_role;
 GRANT UPDATE (auto_quote_status, auto_quote_note, not_on_whatsapp) ON leads TO intake_role;
+GRANT UPDATE (full_name, assigned_agent_id, assigned_by, assigned_at, team_id, status) ON leads TO intake_role;
+GRANT UPDATE (content) ON activities TO intake_role;
 
 -- WhatsApp inbox
 GRANT SELECT, DELETE ON wa_chats TO app_user;

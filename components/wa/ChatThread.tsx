@@ -10,14 +10,15 @@ import { formatAmount } from '@/lib/medical/pricing'
 import { cn } from '@/lib/utils'
 import type { WaChat, WaChatMessage, WaQuoteDetails, WaSuggestion } from '@/types'
 
-const quoteLine = (quote: WaQuoteDetails) => [
-  `Born ${formatDob(quote.date_of_birth)}`,
-  `Age ${quote.age}`,
-  quote.gender === 'male' ? 'Male' : 'Female',
-  ...(quote.smoker === null ? [] : [quote.smoker ? 'Smoker' : 'Non-smoker']),
-  quote.plan,
-  `RM ${formatAmount(quote.monthly)}/month`,
+const quoteLine = (person: WaQuoteDetails['people'][number]) => [
+  `Born ${formatDob(person.date_of_birth)}`,
+  `Age ${person.age}`,
+  person.gender === 'male' ? 'Male' : 'Female',
+  ...(person.smoker === null ? [] : [person.smoker ? 'Smoker' : 'Non-smoker']),
+  person.plan,
+  `RM ${formatAmount(person.monthly)}/month`,
 ].join(' · ')
+const fileNames = (quote: WaQuoteDetails) => quote.brochures.map((brochure) => brochure.file_name).join(' and ')
 
 const PAGE = 50
 const REFRESH_MS = 5000
@@ -218,14 +219,24 @@ export function ChatThread({ chatId, myId, onChat, onSent, className }: ChatThre
                   <p className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-sm text-text-primary">
                     {suggestion.body}
                   </p>
-                  {suggestion.quote && (
-                    <div className="mt-2 border-t border-teal-500/30 pt-2 text-xs text-text-secondary">
-                      <p><span className="font-semibold">Check the details:</span> {quoteLine(suggestion.quote)}</p>
-                      <p className="mt-0.5">
-                        {suggestion.quote.brochure
-                          ? `${suggestion.quote.brochure.file_name} is sent with it.`
-                          : 'No brochure is attached to this plan’s message, so send it from your phone.'}
-                      </p>
+                  {suggestion.quote && (suggestion.quote.people.length > 0 || suggestion.quote.other_agent) && (
+                    <div className="mt-2 space-y-0.5 border-t border-teal-500/30 pt-2 text-xs text-text-secondary">
+                      {suggestion.quote.people.length > 0 && (
+                        <>
+                          <p className="font-semibold">Check the details:</p>
+                          {suggestion.quote.people.map((person) => (
+                            <p key={person.key}><span className="font-semibold">{person.label}:</span> {quoteLine(person)}</p>
+                          ))}
+                          <p>
+                            {suggestion.quote.brochures.length > 0
+                              ? `Sent with it: ${fileNames(suggestion.quote)}`
+                              : 'No brochure is attached to this plan’s message, so send it from your phone.'}
+                          </p>
+                        </>
+                      )}
+                      {suggestion.quote.other_agent && (
+                        <p className="text-amber-800">This number is already another agent’s lead, so no new lead was made.</p>
+                      )}
                     </div>
                   )}
                   <div className="mt-2.5 flex flex-wrap gap-2">
@@ -247,16 +258,16 @@ export function ChatThread({ chatId, myId, onChat, onSent, className }: ChatThre
                 disabled={sending}
                 onPick={(answer) => setText((current) => (current.trim() ? `${current.trimEnd()}\n\n${answer}` : answer))}
               />
-              {editedFrom?.quote?.brochure && (
+              {editedFrom?.quote && editedFrom.quote.brochures.length > 0 && (
                 <p className="mb-2 text-xs text-text-secondary">
-                  {editedFrom.quote.brochure.file_name} is sent with this.{' '}
+                  Sent with this: {fileNames(editedFrom.quote)}.{' '}
                   <button
                     type="button"
                     disabled={sending}
                     onClick={() => setEditedFrom(null)}
                     className="font-semibold text-finno-500 hover:underline"
                   >
-                    Don’t send it
+                    Send as a normal message
                   </button>
                 </p>
               )}

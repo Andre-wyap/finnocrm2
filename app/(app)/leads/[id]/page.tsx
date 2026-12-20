@@ -218,7 +218,7 @@ function ActivityContent({ activity }: { activity: ActivityRow }) {
     )
   }
   return (
-    <p className="text-sm text-text-secondary">
+    <p className="whitespace-pre-line text-sm text-text-secondary">
       {activity.content || '—'}
     </p>
   )
