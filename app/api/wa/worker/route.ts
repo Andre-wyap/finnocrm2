@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { timingSafeEqual } from 'node:crypto'
 import intakeSql from '@/lib/db/intake'
-import { saveDueFiles } from '@/lib/wa/files'
 import { runWhatsAppQueue, type JobResult } from '@/lib/wa/queue'
 import { getWhatsAppSafetyConfig } from '@/lib/wa/schedule'
 import { suggestReplies } from '@/lib/wa/smart-reply'
@@ -32,8 +31,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (!validWorkerSecret(req)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
-  // Neither holds up the messages being sent, and neither can fail the run.
-  void saveDueFiles(intakeSql)
+  // Doesn't hold up the messages being sent, and can't fail the run.
   void suggestReplies(intakeSql)
   const run = await runWhatsAppQueue(intakeSql)
   const count = (status: JobResult['status']) =>

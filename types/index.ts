@@ -134,10 +134,6 @@ export interface WaChatMessage {
   source: 'live' | 'history' | 'crm'
   body: string | null
   media_type: string | null
-  /** Null when there is no saved file, such as a video or an old message. */
-  file_status: 'pending' | 'saved' | 'failed' | 'too_large' | null
-  file_mime: string | null
-  file_name: string | null
   sent_at: string
   created_at: string
 }

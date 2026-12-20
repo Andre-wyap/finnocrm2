@@ -81,11 +81,9 @@ export async function getChat(tx: TransactionSql, id: string): Promise<WaChat | 
 /** The newest messages, oldest first. */
 export async function getMessages(tx: TransactionSql, chatId: string, limit: number): Promise<WaChatMessage[]> {
   const rows = await tx<WaChatMessage[]>`
-    SELECT m.id, m.direction, m.source, m.body, m.media_type, m.sent_at, m.created_at,
-           f.status AS file_status, f.mime_type AS file_mime, f.file_name
-    FROM wa_messages m LEFT JOIN wa_message_files f ON f.message_id = m.id
-    WHERE m.chat_id = ${chatId}::uuid
-    ORDER BY m.sent_at DESC, m.created_at DESC, m.id
+    SELECT id, direction, source, body, media_type, sent_at, created_at
+    FROM wa_messages WHERE chat_id = ${chatId}::uuid
+    ORDER BY sent_at DESC, created_at DESC, id
     LIMIT ${limit}
   `
   return [...rows].reverse()

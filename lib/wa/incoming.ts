@@ -7,8 +7,6 @@
 
 export const WEBHOOK_EVENTS = ['MESSAGES_UPSERT', 'SEND_MESSAGE', 'MESSAGES_SET', 'CONTACTS_UPSERT'] as const
 
-type Json = Record<string, unknown>
-
 export type IncomingMessage = {
   instanceName: string
   phone: string | null
@@ -20,18 +18,10 @@ export type IncomingMessage = {
   source: 'live' | 'crm' | 'history'
   body: string | null
   mediaType: string | null
-  /** Set for photos, voice notes, files and stickers. Videos are never saved. */
-  file?: IncomingFile
   sentAt: Date
 }
 
-export type IncomingFile = {
-  mimeType: string | null
-  fileName: string | null
-  sizeBytes: number
-  /** The message as Evolution needs it to download the file. */
-  ref: { key: Json; message: Json }
-}
+type Json = Record<string, unknown>
 
 const asObject = (value: unknown): Json | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Json) : null
@@ -61,34 +51,7 @@ const MEDIA: Record<string, string> = {
   contactsArrayMessage: 'contact',
 }
 
-const SAVED_TYPES = ['imageMessage', 'audioMessage', 'documentMessage', 'stickerMessage']
-/** The rest (thumbnails, captions, waveforms) isn't needed to download the file. */
-const FILE_FIELDS = ['url', 'directPath', 'mediaKey', 'mimetype', 'fileName', 'fileSha256', 'fileEncSha256', 'fileLength']
-
-/** Evolution sends sizes as a number, as text, or split into two halves. */
-function readSize(value: unknown): number {
-  const halves = asObject(value)
-  const size = halves ? Number(halves.high ?? 0) * 2 ** 32 + (Number(halves.low ?? 0) >>> 0) : Number(value)
-  return Number.isFinite(size) ? size : 0
-}
-
-function readFile(type: string, content: Json): Omit<IncomingFile, 'ref'> & { message: Json } | null {
-  const mimeType = asText(content.mimetype)?.split(';')[0].trim().toLowerCase() ?? null
-  // A video can also be sent as a document.
-  if (!SAVED_TYPES.includes(type) || mimeType?.startsWith('video/')) return null
-  if (!content.mediaKey || !(content.directPath || content.url)) return null
-  const fields = FILE_FIELDS.filter((name) => content[name] != null).map((name) => [name, content[name]])
-  return {
-    mimeType,
-    fileName: asText(content.fileName)?.slice(0, 200) ?? null,
-    sizeBytes: readSize(content.fileLength),
-    message: { [type]: Object.fromEntries(fields) },
-  }
-}
-
-type Content = { body: string | null; mediaType: string | null; file?: ReturnType<typeof readFile> }
-
-function readContent(input: unknown): Content | null {
+function readContent(input: unknown): { body: string | null; mediaType: string | null } | null {
   let message = asObject(input)
   for (let depth = 0; message && depth < 5; depth++) {
     const wrapper = WRAPPERS.find((key) => asObject(message?.[key]))
@@ -107,7 +70,7 @@ function readContent(input: unknown): Content | null {
     ?? asText(content.selectedDisplayText)
     ?? asText(content.title)
     ?? asText(content.fileName)
-  return { body, mediaType: MEDIA[type] ?? 'other', file: readFile(type, content) }
+  return { body, mediaType: MEDIA[type] ?? 'other' }
 }
 
 function readContact(key: Json): { phone: string | null; lid: string | null } | null {
@@ -139,9 +102,8 @@ function readMessage(root: Json, data: Json | null, source: IncomingMessage['sou
 
   const messageId = asText(key.id)
   const contact = readContact(key)
-  const read = readContent(data.message)
-  if (!messageId || !contact || !read) return null
-  const { file, ...content } = read
+  const content = readContent(data.message)
+  if (!messageId || !contact || !content) return null
 
   const own = asText(root.sender)?.split(/[:@]/)[0]
   if (own && contact.phone === own) return null // the user's chat with themselves
@@ -161,12 +123,6 @@ function readMessage(root: Json, data: Json | null, source: IncomingMessage['sou
     direction: fromMe ? 'out' : 'in',
     source,
     ...content,
-    ...(file && {
-      file: {
-        mimeType: file.mimeType, fileName: file.fileName, sizeBytes: file.sizeBytes,
-        ref: { key: { id: messageId, remoteJid: key.remoteJid, fromMe: key.fromMe === true }, message: file.message },
-      },
-    }),
     sentAt: dated ? new Date(seconds * 1000) : new Date(),
   }
 }

@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import type { Sql, TransactionSql } from 'postgres'
-import { queueFiles } from './files.ts'
 import { GREETING_LIKE, isGreeting, type ContactNames, type IncomingMessage } from './incoming.ts'
 import { normalizeWhatsAppNumber } from './phone.ts'
 
@@ -172,7 +171,6 @@ export async function saveIncomingMessage(sql: Sql, message: IncomingMessage): P
       ON CONFLICT (chat_id, wa_message_id) DO NOTHING
       RETURNING id
     `
-    if (inserted.length > 0) await queueFiles(tx, chat.id, [message])
     // A CRM message can arrive twice, once as an ordinary one. Either order ends as 'crm'.
     if (inserted.length === 0 && message.source === 'crm') {
       await tx`
@@ -287,7 +285,6 @@ export async function saveHistory(sql: Sql, messages: IncomingMessage[]): Promis
       `
       saved += result.count
     }
-    for (const contact of touched) await queueFiles(tx, contact.chat!.id, contact.messages)
     await tx`
       UPDATE wa_chats c SET
         last_in_at = GREATEST(c.last_in_at, m.last_in), last_out_at = GREATEST(c.last_out_at, m.last_out)

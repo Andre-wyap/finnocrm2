@@ -203,15 +203,6 @@ export async function isOnWhatsApp(instanceName: string, number: string): Promis
   return typeof exists === 'boolean' ? exists : null
 }
 
-/** Downloads a file someone sent. WhatsApp deletes files from its servers after a while. */
-export async function downloadFile(instanceName: string, ref: unknown): Promise<Buffer | null> {
-  const data = await evo<{ base64?: string } | null>(
-    `/chat/getBase64FromMediaMessage/${encodeURIComponent(instanceName)}`,
-    { method: 'POST', timeoutMs: 60_000, body: { message: ref, convertToMp4: false } }
-  )
-  return data?.base64 ? Buffer.from(data.base64, 'base64') : null
-}
-
 /** Returns WhatsApp's ID for the message. */
 export async function sendText(
   instanceName: string,

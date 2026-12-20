@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { timingSafeEqual } from 'node:crypto'
 import intakeSql from '@/lib/db/intake'
-import { saveDueFiles } from '@/lib/wa/files'
 import { saveContactNames, saveHistory, saveIncomingMessage } from '@/lib/wa/inbox'
 import { readContactNames, readHistory, readIncomingMessage } from '@/lib/wa/incoming'
 import { SETTLE_MS, suggestReplies } from '@/lib/wa/smart-reply'
@@ -38,12 +37,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     if (history) {
       const saved = await saveHistory(intakeSql, history)
       console.log(`[wa/webhook] past messages: ${history.length} received, ${saved} new`)
-      void saveDueFiles(intakeSql)
       return NextResponse.json({ result: 'saved', saved })
     }
     const result = await saveIncomingMessage(intakeSql, message!)
-    // Both carry on after the answer. The worker picks up anything they miss.
-    if (result === 'saved' && message!.file) void saveDueFiles(intakeSql)
+    // Carries on after the answer. The worker picks up anything it misses.
     if (result === 'saved' && message!.direction === 'in') {
       setTimeout(() => void suggestReplies(intakeSql), SETTLE_MS + 500).unref()
     }

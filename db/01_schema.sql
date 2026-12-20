@@ -256,27 +256,12 @@ CREATE TABLE wa_messages (
   direction     text NOT NULL CHECK (direction IN ('in', 'out')),
   source        text NOT NULL CHECK (source IN ('live', 'history', 'crm')),
   body          text,                       -- message text or media caption
-  media_type    text,                       -- 'image', 'audio'...; the file is in wa_message_files
+  media_type    text,                       -- 'image', 'audio'...; the file itself isn't saved
   sent_at       timestamptz NOT NULL,
   created_at    timestamptz NOT NULL DEFAULT now(),
   UNIQUE (chat_id, wa_message_id)
 );
 CREATE INDEX idx_wa_messages_chat ON wa_messages(chat_id, sent_at DESC);
-
--- Photos, voice notes and files sent in a chat. Videos are never saved.
-CREATE TABLE wa_message_files (
-  message_id  uuid PRIMARY KEY REFERENCES wa_messages(id) ON DELETE CASCADE,
-  status      text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'saved', 'failed', 'too_large')),
-  mime_type   text,
-  file_name   text,
-  data        bytea,
-  fetch_ref   jsonb,                        -- what Evolution needs to download it; cleared afterwards
-  attempts    integer NOT NULL DEFAULT 0,
-  next_try_at timestamptz NOT NULL DEFAULT now(),
-  created_at  timestamptz NOT NULL DEFAULT now(),
-  CHECK ((status = 'saved') = (data IS NOT NULL))
-);
-CREATE INDEX idx_wa_message_files_due ON wa_message_files(next_try_at) WHERE status = 'pending';
 
 -- ─── Knowledge library ────────────────────────────────────────────────────────
 -- Files as uploaded by an admin.
@@ -413,8 +398,6 @@ GRANT SELECT, DELETE ON wa_chats TO app_user;
 GRANT UPDATE (lead_id, matched_by, quote_state, claude_checked_at, archived_at, archive_reason)
   ON wa_chats TO app_user;
 GRANT SELECT ON wa_messages, wa_suggestions, wa_ai_usage TO app_user;
-GRANT SELECT (message_id, status, mime_type, file_name, data, created_at) ON wa_message_files TO app_user;
-GRANT SELECT, INSERT, UPDATE ON wa_message_files TO intake_role;
 GRANT UPDATE (status, resolved_by, resolved_at) ON wa_suggestions TO app_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON wa_knowledge_files, wa_common_replies TO app_user;
 

@@ -4,7 +4,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { Send, Sparkles } from 'lucide-react'
 import { apiFetch } from '@/lib/api/client'
 import { AnswerPicker } from '@/components/wa/AnswerPicker'
-import { MessageFile } from '@/components/wa/MessageFile'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import type { WaChat, WaChatMessage, WaSuggestion } from '@/types'
@@ -177,7 +176,9 @@ export function ChatThread({ chatId, myId, onChat, onSent, className }: ChatThre
                 )}>
                   <span className="sr-only">{out ? 'Sent: ' : 'Received: '}</span>
                   {message.media_type && (
-                    <MessageFile message={message} label={mediaLabel(message.media_type)} />
+                    <p className="text-xs font-semibold text-text-secondary">
+                      {mediaLabel(message.media_type)} · open WhatsApp to view
+                    </p>
                   )}
                   {message.body && <p className="whitespace-pre-wrap break-words">{message.body}</p>}
                   <p className="mt-0.5 text-right text-[11px] text-text-secondary">
