@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { readHistory, readIncomingMessage } from './incoming.ts'
+import { readContactNames, readHistory, readIncomingMessage } from './incoming.ts'
 
 const payload = (data: object, event = 'messages.upsert') => ({
   event,
@@ -84,4 +84,17 @@ test('past messages: a batch, without groups, undated ones or made-up names', ()
   ])
   assert.equal(readHistory(payload({})), null)
   assert.equal(readIncomingMessage(payload({}, 'messages.set')), null)
+})
+
+test('names: numbers and groups are not names', () => {
+  const read = (data: object[]) => readContactNames({ event: 'contacts.upsert', instance: 'finno_x', data })
+  const ali = { remoteJid: '60123456789@s.whatsapp.net', pushName: 'Ali' }
+  const names = read([ali, { remoteJid: '777@lid', pushName: 'Siti' }, { remoteJid: '888@lid', pushName: '888' },
+    { remoteJid: '1-2@g.us', pushName: 'Group' }, { remoteJid: '999@lid', pushName: '+60 12-345 6789' }])
+  assert.deepEqual(names, {
+    instanceName: 'finno_x', fromPhonebook: false,
+    contacts: [{ phone: '60123456789', lid: null, name: 'Ali' }, { phone: null, lid: '777', name: 'Siti' }],
+  })
+  assert.equal(read([ali])?.fromPhonebook, true)
+  assert.equal(readContactNames(payload({})), null)
 })

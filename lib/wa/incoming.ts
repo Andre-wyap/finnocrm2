@@ -3,8 +3,9 @@
 // MESSAGES_UPSERT: anything received, or typed on the user's own phone.
 // SEND_MESSAGE: sent through Evolution's API, which only the CRM uses.
 // MESSAGES_SET: past messages, which the phone sends in batches after a QR scan.
+// CONTACTS_UPSERT: people's names, sent after a QR scan and when one is saved.
 
-export const WEBHOOK_EVENTS = ['MESSAGES_UPSERT', 'SEND_MESSAGE', 'MESSAGES_SET'] as const
+export const WEBHOOK_EVENTS = ['MESSAGES_UPSERT', 'SEND_MESSAGE', 'MESSAGES_SET', 'CONTACTS_UPSERT'] as const
 
 export type IncomingMessage = {
   instanceName: string
@@ -140,4 +141,28 @@ export function readHistory(payload: unknown): IncomingMessage[] | null {
   if (!root || eventName(root) !== 'MESSAGES_SET') return null
   const items = Array.isArray(root.data) ? root.data : []
   return items.flatMap((item) => readMessage(root, asObject(item), 'history') ?? [])
+}
+
+export type ContactName = { phone: string | null; lid: string | null; name: string }
+export type ContactNames = {
+  instanceName: string
+  contacts: ContactName[]
+  /** Names from the phone's own contacts come one at a time; big batches are names people chose themselves. */
+  fromPhonebook: boolean
+}
+
+/** People's names, or null when this is some other event. */
+export function readContactNames(payload: unknown): ContactNames | null {
+  const root = asObject(payload)
+  const instanceName = asText(root?.instance)
+  if (!root || !instanceName || eventName(root) !== 'CONTACTS_UPSERT') return null
+  const items = Array.isArray(root.data) ? root.data : []
+  const contacts = items.flatMap((item): ContactName[] => {
+    const data = asObject(item)
+    const contact = data && readContact({ remoteJid: data.remoteJid })
+    const name = asText(data?.pushName)?.slice(0, 200)
+    // Evolution puts the bare number or ID where it has no name.
+    return contact && name && !/^\+?[\d\s-]+$/.test(name) ? [{ ...contact, name }] : []
+  })
+  return { instanceName, contacts, fromPhonebook: items.length === 1 }
 }

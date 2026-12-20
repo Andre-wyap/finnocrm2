@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { timingSafeEqual } from 'node:crypto'
 import intakeSql from '@/lib/db/intake'
-import { saveHistory, saveIncomingMessage } from '@/lib/wa/inbox'
-import { readHistory, readIncomingMessage } from '@/lib/wa/incoming'
+import { saveContactNames, saveHistory, saveIncomingMessage } from '@/lib/wa/inbox'
+import { readContactNames, readHistory, readIncomingMessage } from '@/lib/wa/incoming'
 
 // Evolution posts every message here for users with the inbox permission.
 // On a 5xx it tries again for a while, so a short outage loses nothing.
@@ -22,11 +22,17 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 })
   }
 
+  const names = readContactNames(payload)
   const history = readHistory(payload)
-  const message = history ? null : readIncomingMessage(payload)
-  if (!history && !message) return NextResponse.json({ result: 'ignored' })
+  const message = readIncomingMessage(payload)
+  if (!names && !history && !message) return NextResponse.json({ result: 'ignored' })
 
   try {
+    if (names) {
+      const named = await saveContactNames(intakeSql, names)
+      if (names.contacts.length > 1) console.log(`[wa/webhook] names: ${names.contacts.length} received, ${named} used`)
+      return NextResponse.json({ result: 'saved', saved: named })
+    }
     if (history) {
       const saved = await saveHistory(intakeSql, history)
       console.log(`[wa/webhook] past messages: ${history.length} received, ${saved} new`)

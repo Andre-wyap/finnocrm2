@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Sql, TransactionSql } from 'postgres'
-import type { IncomingMessage } from './incoming.ts'
+import type { ContactNames, IncomingMessage } from './incoming.ts'
 import { normalizeWhatsAppNumber } from './phone.ts'
 
 // Saves WhatsApp messages for users with the inbox permission (claude.md §8d).
@@ -139,7 +139,7 @@ export async function saveIncomingMessage(sql: Sql, message: IncomingMessage): P
       UPDATE wa_chats SET
         phone = COALESCE(phone, ${phone}),
         lid = COALESCE(lid, ${lid}),
-        contact_name = COALESCE(${message.contactName}, contact_name),
+        contact_name = COALESCE(contact_name, ${message.contactName}),
         matched_by = CASE WHEN lead_id IS NULL AND ${leadId}::uuid IS NOT NULL THEN 'phone' ELSE matched_by END,
         lead_id = COALESCE(lead_id, ${leadId}::uuid),
         last_in_at = GREATEST(last_in_at, ${message.direction === 'in' ? at : null}::timestamptz),
@@ -258,5 +258,25 @@ export async function saveHistory(sql: Sql, messages: IncomingMessage[]): Promis
       WHERE c.id = m.chat_id
     `
     return saved
+  }) as Promise<number>
+}
+
+/** Names chats that have none. A name from the user's own phonebook replaces any other. */
+export async function saveContactNames(sql: Sql, { instanceName, contacts, fromPhonebook }: ContactNames): Promise<number> {
+  if (contacts.length === 0) return 0
+  return sql.begin(async (tx): Promise<number> => {
+    const owner = await lockOwner(tx, instanceName)
+    if (!owner) return 0
+    const result = await tx`
+      UPDATE wa_chats c SET contact_name = n.name
+      FROM unnest(
+        ${contacts.map((contact) => contact.phone)}::text[],
+        ${contacts.map((contact) => contact.lid)}::text[],
+        ${contacts.map((contact) => contact.name)}::text[]
+      ) AS n(phone, lid, name)
+      WHERE c.owner_profile_id = ${owner.id}::uuid AND (c.phone = n.phone OR c.lid = n.lid)
+        AND (c.contact_name IS NULL OR ${fromPhonebook}::boolean)
+    `
+    return result.count
   }) as Promise<number>
 }
