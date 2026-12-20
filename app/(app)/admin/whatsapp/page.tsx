@@ -6,6 +6,7 @@ import { useAuth } from '@/lib/auth/context'
 import { apiFetch } from '@/lib/api/client'
 import { SYSTEM_TEMPLATE_PLACEHOLDERS } from '@/lib/auto-quote/quote'
 import { AutoQuoteManager } from '@/components/wa/AutoQuoteManager'
+import { ChatArchive } from '@/components/wa/ChatArchive'
 import { FlowManager } from '@/components/wa/FlowManager'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -21,7 +22,7 @@ const PLACEHOLDERS = [
   '{{product_interest}}',
 ]
 
-const TABS = { templates: 'Templates', flows: 'Flows', auto_quote: 'Auto Quote' } as const
+const TABS = { templates: 'Templates', flows: 'Flows', auto_quote: 'Auto Quote', archive: 'Chat Archive' } as const
 type Tab = keyof typeof TABS
 
 const EMPTY_FORM = { name: '', body: '', is_active: true }
@@ -188,7 +189,9 @@ export default function WhatsAppAdminPage() {
         ))}
       </div>
 
-      {activeTab === 'auto_quote' ? (
+      {activeTab === 'archive' ? (
+        <ChatArchive />
+      ) : activeTab === 'auto_quote' ? (
         <AutoQuoteManager templates={quoteTemplates} onEditTemplate={openEdit} />
       ) : activeTab === 'flows' ? (
         <FlowManager templates={templates} />

@@ -8,6 +8,8 @@ import {
   getInstancePhoneNumber,
   logoutInstance,
   deleteInstance,
+  inboxIsConfigured,
+  setInboxWebhook,
   EvolutionError,
 } from '@/lib/wa/evolution'
 import type { WaInstanceStatus } from '@/types'
@@ -106,6 +108,18 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   try {
     await createInstance(instanceName)
+
+    // Best-effort: the worker sets it again once the number is connected.
+    const [own] = await withUser(profile.id, (tx) =>
+      tx<{ inbox: boolean }[]>`
+        SELECT wa_inbox_enabled AS inbox FROM profiles WHERE id = ${profile.id}::uuid
+      `
+    )
+    if (own?.inbox && inboxIsConfigured()) {
+      await setInboxWebhook(instanceName, true).catch((e) =>
+        console.error('[wa/instance POST] Could not set the inbox webhook:', e)
+      )
+    }
 
     // Already paired? Refresh the row and skip the QR.
     const state = await getConnectionState(instanceName).catch(() => 'close' as const)

@@ -13,6 +13,7 @@ import {
   refreshConnections,
   type LiveState,
 } from '@/lib/wa/connections'
+import { crmMessagesToday } from '@/lib/wa/chats'
 import { EvolutionError, isOnWhatsApp, sendMedia, sendText } from '@/lib/wa/evolution'
 import { normalizeWhatsAppNumber } from '@/lib/wa/phone'
 import { renderWhatsAppTemplate } from '@/lib/wa/render'
@@ -350,17 +351,7 @@ class QueueRun {
   }
 
   private async sentToday(senderId: string): Promise<number> {
-    const [row] = await this.sql<{ sent_count: number }[]>`
-      SELECT count(*)::int AS sent_count
-      FROM wa_jobs
-      WHERE sender_profile_id = ${senderId}::uuid
-        AND status = 'sent'
-        AND sent_at >= (
-          date_trunc('day', now() AT TIME ZONE 'Asia/Kuala_Lumpur')
-          AT TIME ZONE 'Asia/Kuala_Lumpur'
-        )
-    `
-    return row.sent_count
+    return crmMessagesToday(this.sql, senderId)
   }
 
   /** Returns the attempt number, or 0 if the job was cancelled in the meantime. */

@@ -276,7 +276,7 @@ function ChangePasswordSection() {
 
 type WaStatus = 'loading' | 'not_created' | 'disconnected' | 'connecting' | 'connected'
 
-function WhatsAppSection() {
+function WhatsAppSection({ savesChats }: { savesChats: boolean }) {
   const [status, setStatus] = useState<WaStatus>('loading')
   const [phone,  setPhone]  = useState<string | null>(null)
   const [qr,     setQr]     = useState<string | null>(null)
@@ -427,6 +427,12 @@ function WhatsAppSection() {
         <p className="text-xs text-text-secondary">
           Messages you send from the CRM go out from this WhatsApp number. Keep your phone online.
         </p>
+        {savesChats && (
+          <p className="rounded-button bg-amber-50 px-3 py-2.5 text-sm text-amber-800">
+            The CRM saves every one-to-one chat on this number, including contacts who aren’t leads. You and
+            admins can read them, and Claude can read them to keep leads up to date. Use a business number only.
+          </p>
+        )}
       </div>
     </SectionCard>
   )
@@ -445,7 +451,7 @@ export default function ProfilePage() {
       </div>
 
       <ProfileInfoSection onRefresh={refreshProfile} />
-      {profile?.wa_enabled && <WhatsAppSection />}
+      {profile?.wa_enabled && <WhatsAppSection savesChats={Boolean(profile.wa_inbox_enabled)} />}
       <ChangeEmailSection onRefresh={refreshProfile} />
       <ChangePasswordSection />
     </div>

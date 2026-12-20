@@ -24,11 +24,12 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       team_name: string | null
       is_active: boolean
       wa_enabled: boolean
+      wa_inbox_enabled: boolean
       wa_status: WaInstanceStatus | null
       created_at: string
     }[]>`
       SELECT p.id, p.full_name, p.email, p.phone, p.role,
-             p.team_id, t.name AS team_name, p.is_active, p.wa_enabled,
+             p.team_id, t.name AS team_name, p.is_active, p.wa_enabled, p.wa_inbox_enabled,
              wi.status AS wa_status, p.created_at
       FROM profiles p
       LEFT JOIN teams t ON t.id = p.team_id

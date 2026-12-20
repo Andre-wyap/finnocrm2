@@ -129,17 +129,18 @@ CREATE POLICY profiles_select ON profiles FOR SELECT USING (
 );
 
 -- UPDATE: anyone can update their own non-privileged fields;
--- role, team_id, and wa_enabled are admin-only (enforced below via WITH CHECK)
+-- role, team_id, wa_enabled and wa_inbox_enabled are admin-only (enforced below via WITH CHECK)
 CREATE POLICY profiles_update ON profiles FOR UPDATE USING (
   id = current_user_id() OR current_user_role() = 'admin'
 ) WITH CHECK (
   current_user_role() = 'admin'
   OR (
-    -- Self-update: only own row, and role/team_id/wa_enabled must not change
+    -- Self-update: only own row, and role/team_id/wa_enabled/wa_inbox_enabled must not change
     id = current_user_id()
     AND role = (SELECT role FROM profiles WHERE id = current_user_id())
     AND (team_id IS NOT DISTINCT FROM (SELECT team_id FROM profiles WHERE id = current_user_id()))
     AND wa_enabled = (SELECT wa_enabled FROM profiles WHERE id = current_user_id())
+    AND wa_inbox_enabled = (SELECT wa_inbox_enabled FROM profiles WHERE id = current_user_id())
   )
 );
 
@@ -326,3 +327,74 @@ CREATE POLICY wa_flow_runs_insert ON wa_flow_runs FOR INSERT WITH CHECK (
 CREATE POLICY wa_flow_runs_update ON wa_flow_runs FOR UPDATE
   USING (started_by = current_user_id() OR current_user_role() = 'admin')
   WITH CHECK (started_by = current_user_id() OR current_user_role() = 'admin');
+
+-- ─── WhatsApp inbox ───────────────────────────────────────────────────────────
+
+ALTER TABLE wa_chats           ENABLE ROW LEVEL SECURITY;
+ALTER TABLE wa_messages        ENABLE ROW LEVEL SECURITY;
+ALTER TABLE wa_knowledge_files ENABLE ROW LEVEL SECURITY;
+ALTER TABLE wa_common_replies  ENABLE ROW LEVEL SECURITY;
+ALTER TABLE wa_suggestions     ENABLE ROW LEVEL SECURITY;
+ALTER TABLE wa_ai_usage        ENABLE ROW LEVEL SECURITY;
+ALTER TABLE wa_chats           FORCE ROW LEVEL SECURITY;
+ALTER TABLE wa_messages        FORCE ROW LEVEL SECURITY;
+ALTER TABLE wa_knowledge_files FORCE ROW LEVEL SECURITY;
+ALTER TABLE wa_common_replies  FORCE ROW LEVEL SECURITY;
+ALTER TABLE wa_suggestions     FORCE ROW LEVEL SECURITY;
+ALTER TABLE wa_ai_usage        FORCE ROW LEVEL SECURITY;
+
+-- Admin sees every chat, archive included. Everyone else, team leaders and
+-- subadmins too, needs the inbox permission and sees only their own chats.
+CREATE POLICY wa_chats_select ON wa_chats FOR SELECT USING (
+  current_user_role() = 'admin'
+  OR (
+    archived_at IS NULL
+    AND current_user_has_inbox()
+    AND owner_profile_id = current_user_id()
+  )
+);
+-- Only the owner or an admin can link a chat to a lead; only an admin archives.
+CREATE POLICY wa_chats_update ON wa_chats FOR UPDATE
+  USING (
+    current_user_role() = 'admin'
+    OR (archived_at IS NULL AND current_user_has_inbox() AND owner_profile_id = current_user_id())
+  )
+  WITH CHECK (
+    current_user_role() = 'admin'
+    OR (
+      archived_at IS NULL AND current_user_has_inbox() AND owner_profile_id = current_user_id()
+      AND (lead_id IS NULL OR lead_id IN (SELECT id FROM leads))
+    )
+  );
+CREATE POLICY wa_chats_delete ON wa_chats FOR DELETE USING (current_user_role() = 'admin');
+
+CREATE POLICY wa_messages_select ON wa_messages FOR SELECT USING (
+  chat_id IN (SELECT id FROM wa_chats)
+);
+
+CREATE POLICY wa_suggestions_select ON wa_suggestions FOR SELECT USING (
+  chat_id IN (SELECT id FROM wa_chats)
+);
+-- Only the number's own user can send or dismiss a suggestion, admins included.
+CREATE POLICY wa_suggestions_update ON wa_suggestions FOR UPDATE
+  USING (
+    current_user_has_inbox()
+    AND chat_id IN (SELECT id FROM wa_chats WHERE owner_profile_id = current_user_id())
+  )
+  WITH CHECK (
+    current_user_has_inbox()
+    AND chat_id IN (SELECT id FROM wa_chats WHERE owner_profile_id = current_user_id())
+  );
+
+CREATE POLICY wa_knowledge_files_admin ON wa_knowledge_files FOR ALL
+  USING (current_user_role() = 'admin')
+  WITH CHECK (current_user_role() = 'admin');
+
+CREATE POLICY wa_common_replies_admin ON wa_common_replies FOR ALL
+  USING (current_user_role() = 'admin')
+  WITH CHECK (current_user_role() = 'admin');
+CREATE POLICY wa_common_replies_select ON wa_common_replies FOR SELECT USING (
+  current_user_has_inbox() AND status = 'approved' AND is_active
+);
+
+CREATE POLICY wa_ai_usage_select ON wa_ai_usage FOR SELECT USING (current_user_role() = 'admin');

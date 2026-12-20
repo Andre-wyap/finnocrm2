@@ -1,0 +1,35 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { timingSafeEqual } from 'node:crypto'
+import intakeSql from '@/lib/db/intake'
+import { saveIncomingMessage } from '@/lib/wa/inbox'
+import { readIncomingMessage } from '@/lib/wa/incoming'
+
+// Evolution posts every message here for users with the inbox permission.
+// On a 5xx it tries again for a while, so a short outage loses nothing.
+// Message text and phone numbers never go into the server log.
+
+function validSecret(req: NextRequest): boolean {
+  const expected = Buffer.from(process.env.WA_WEBHOOK_SECRET ?? '')
+  const actual = Buffer.from(req.headers.get('x-webhook-secret') ?? '')
+  return expected.length > 0 && expected.length === actual.length && timingSafeEqual(expected, actual)
+}
+
+export async function POST(req: NextRequest): Promise<NextResponse> {
+  if (!validSecret(req)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+  let payload: unknown
+  try { payload = await req.json() } catch {
+    return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 })
+  }
+
+  const message = readIncomingMessage(payload)
+  if (!message) return NextResponse.json({ result: 'ignored' })
+
+  try {
+    return NextResponse.json({ result: await saveIncomingMessage(intakeSql, message) })
+  } catch (err) {
+    const { code, name } = err as { code?: string; name?: string }
+    console.error('[wa/webhook] save failed:', code ?? name)
+    return NextResponse.json({ error: 'Could not save the message' }, { status: 500 })
+  }
+}

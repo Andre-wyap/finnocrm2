@@ -36,6 +36,7 @@ CREATE TABLE profiles (
   team_id      uuid REFERENCES teams(id) ON DELETE SET NULL,
   is_active    boolean NOT NULL DEFAULT true,
   wa_enabled   boolean NOT NULL DEFAULT false,   -- WhatsApp automation gate (admin-managed)
+  wa_inbox_enabled boolean NOT NULL DEFAULT false,  -- WhatsApp inbox gate (admin-managed, separate)
   created_at   timestamptz NOT NULL DEFAULT now()
 );
 
@@ -218,6 +219,105 @@ CREATE TABLE medical_prices (
     UNIQUE NULLS NOT DISTINCT (effective_from, plan_option, age, gender, smoker)
 );
 
+-- ─── Chats ────────────────────────────────────────────────────────────────────
+-- One row per contact per user's number. Deliberately not linked to
+-- wa_instances: disconnecting WhatsApp or removing a user must not delete chats.
+CREATE TABLE wa_chats (
+  id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_profile_id  uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  owner_name        text NOT NULL,          -- kept after the user is removed
+  phone             text CHECK (phone ~ '^[0-9]+$'),  -- 60123456789
+  lid               text,                   -- WhatsApp's hidden ID, when it hides the number
+  contact_name      text,                   -- the client's WhatsApp name
+  lead_id           uuid REFERENCES leads(id) ON DELETE SET NULL,  -- NULL = not matched yet
+  matched_by        text CHECK (matched_by IN ('phone', 'claude', 'user')),
+  quote_state       text CHECK (quote_state IN ('awaiting_details', 'ready', 'sent')),
+  last_in_at        timestamptz,
+  last_out_at       timestamptz,
+  claude_checked_at timestamptz,            -- Claude has read messages saved up to here
+  archived_at       timestamptz,
+  archive_reason    text CHECK (archive_reason IN ('user_removed', 'manual')),
+  created_at        timestamptz NOT NULL DEFAULT now(),
+  updated_at        timestamptz NOT NULL DEFAULT now(),
+  CHECK (phone IS NOT NULL OR lid IS NOT NULL),
+  CHECK ((archived_at IS NULL) = (archive_reason IS NULL)),
+  UNIQUE (owner_profile_id, phone),
+  UNIQUE (owner_profile_id, lid)
+);
+CREATE INDEX idx_wa_chats_lead ON wa_chats(lead_id);
+CREATE INDEX idx_wa_chats_owner_recent ON wa_chats(owner_profile_id, last_in_at DESC)
+  WHERE archived_at IS NULL;
+
+CREATE TABLE wa_messages (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  chat_id       uuid NOT NULL REFERENCES wa_chats(id) ON DELETE CASCADE,
+  wa_message_id text NOT NULL,              -- WhatsApp's own ID, so repeats are ignored
+  direction     text NOT NULL CHECK (direction IN ('in', 'out')),
+  source        text NOT NULL CHECK (source IN ('live', 'history', 'crm')),
+  body          text,                       -- message text or media caption
+  media_type    text,                       -- 'image', 'audio'...; the file itself isn't saved
+  sent_at       timestamptz NOT NULL,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (chat_id, wa_message_id)
+);
+CREATE INDEX idx_wa_messages_chat ON wa_messages(chat_id, sent_at DESC);
+
+-- ─── Knowledge library ────────────────────────────────────────────────────────
+-- Files as uploaded by an admin.
+CREATE TABLE wa_knowledge_files (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  file_name    text NOT NULL CHECK (length(trim(file_name)) > 0),
+  mime_type    text NOT NULL,
+  size_bytes   integer NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 10485760),
+  data         bytea NOT NULL CHECK (octet_length(data) = size_bytes),
+  content_text text,                        -- the text read out of the file
+  uploaded_by  uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
+
+-- Answers GPT-4.1 mini may pick from. Only approved, active ones are offered.
+CREATE TABLE wa_common_replies (
+  id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  topic          text NOT NULL UNIQUE CHECK (length(trim(topic)) > 0),
+  summary        text NOT NULL CHECK (length(trim(summary)) > 0),  -- what the model sees
+  body           text NOT NULL CHECK (length(trim(body)) > 0),     -- what the client gets
+  keywords       text[] NOT NULL DEFAULT '{}',
+  media_id       uuid REFERENCES wa_media(id) ON DELETE SET NULL,
+  source_file_id uuid REFERENCES wa_knowledge_files(id) ON DELETE SET NULL,
+  system_key     text UNIQUE CHECK (system_key IN ('quote_details_needed')),
+  status         text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'approved')),
+  auto_send      boolean NOT NULL DEFAULT false,  -- not used in version 1
+  is_active      boolean NOT NULL DEFAULT true,
+  created_by     uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  updated_at     timestamptz NOT NULL DEFAULT now()
+);
+
+-- ─── Suggested replies ────────────────────────────────────────────────────────
+CREATE TABLE wa_suggestions (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  chat_id       uuid NOT NULL REFERENCES wa_chats(id) ON DELETE CASCADE,
+  message_id    uuid REFERENCES wa_messages(id) ON DELETE CASCADE,  -- message being answered
+  kind          text NOT NULL CHECK (kind IN ('common_reply', 'quote_details_needed', 'quote')),
+  reply_id      uuid REFERENCES wa_common_replies(id) ON DELETE SET NULL,
+  body_rendered text NOT NULL,
+  quote_payload jsonb,
+  status        text NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'sent', 'dismissed')),
+  resolved_by   uuid REFERENCES profiles(id) ON DELETE SET NULL,
+  resolved_at   timestamptz,
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_wa_suggestions_chat ON wa_suggestions(chat_id, created_at DESC);
+
+-- One row per month (its first day, MYT). Smart replies pause at the cap.
+CREATE TABLE wa_ai_usage (
+  month         date PRIMARY KEY CHECK (extract(day FROM month) = 1),
+  calls         integer NOT NULL DEFAULT 0,
+  input_tokens  bigint NOT NULL DEFAULT 0,
+  output_tokens bigint NOT NULL DEFAULT 0,
+  cost_usd      numeric(10, 4) NOT NULL DEFAULT 0
+);
+
 -- ─── Indexes ──────────────────────────────────────────────────────────────────
 
 CREATE INDEX idx_leads_assigned_agent   ON leads(assigned_agent_id);
@@ -264,3 +364,17 @@ GRANT SELECT ON medical_prices TO intake_role;
 GRANT SELECT, UPDATE ON wa_worker_lock TO intake_role;
 GRANT UPDATE (status, connected_at, status_checked_at) ON wa_instances TO intake_role;
 GRANT UPDATE (auto_quote_status, auto_quote_note, not_on_whatsapp) ON leads TO intake_role;
+
+-- WhatsApp inbox
+GRANT SELECT, DELETE ON wa_chats TO app_user;
+GRANT UPDATE (lead_id, matched_by, quote_state, claude_checked_at, archived_at, archive_reason)
+  ON wa_chats TO app_user;
+GRANT SELECT ON wa_messages, wa_suggestions, wa_ai_usage TO app_user;
+GRANT UPDATE (status, resolved_by, resolved_at) ON wa_suggestions TO app_user;
+GRANT SELECT, INSERT, UPDATE, DELETE ON wa_knowledge_files, wa_common_replies TO app_user;
+
+-- Webhook and worker (existing privileged connection).
+GRANT SELECT, INSERT, UPDATE ON wa_chats, wa_messages, wa_suggestions, wa_ai_usage TO intake_role;
+GRANT SELECT ON wa_common_replies TO intake_role;
+-- To merge two chats with the same client.
+GRANT DELETE ON wa_chats TO intake_role;

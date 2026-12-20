@@ -22,6 +22,7 @@ type UserRow = {
   team_name: string | null
   is_active: boolean
   wa_enabled: boolean
+  wa_inbox_enabled: boolean
   wa_status: WaInstanceStatus | null
   created_at: string
 }
@@ -46,6 +47,7 @@ export default function ManageUsersPage() {
   const [users, setUsers] = useState<UserRow[]>([])
   const [teams, setTeams] = useState<TeamRow[]>([])
   const [loading, setLoading] = useState(true)
+  const [inboxError, setInboxError] = useState('')
 
   const [addUserOpen, setAddUserOpen] = useState(false)
   const [editUser, setEditUser] = useState<UserRow | null>(null)
@@ -211,6 +213,23 @@ export default function ManageUsersPage() {
       body: JSON.stringify({ wa_enabled: !u.wa_enabled }),
     })
     await load()
+  }
+
+  async function handleToggleInbox(u: UserRow) {
+    setInboxError('')
+    try {
+      const res = await apiFetch(`/api/admin/users/${u.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ wa_inbox_enabled: !u.wa_inbox_enabled }),
+      })
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        setInboxError(data.error ?? 'Failed to change the inbox permission.')
+      }
+      await load()
+    } catch {
+      setInboxError('Network error — please try again.')
+    }
   }
 
   // ── Auto quote (one landing page → one user) ────────────────────────────────
@@ -418,6 +437,8 @@ export default function ManageUsersPage() {
           </Button>
         </div>
 
+        {inboxError && <p className="text-sm text-red-500 mb-3" role="alert">{inboxError}</p>}
+
         <Card className="p-0 overflow-x-auto">
           {loading ? (
             <div className="py-12 text-center text-text-secondary text-sm">Loading…</div>
@@ -433,6 +454,7 @@ export default function ManageUsersPage() {
                   <th className="px-5 py-3 text-left">Team</th>
                   <th className="px-5 py-3 text-left">Status</th>
                   <th className="px-5 py-3 text-left">WhatsApp</th>
+                  <th className="px-5 py-3 text-left">Inbox</th>
                   <th className="px-5 py-3 text-left">Auto Quote</th>
                   <th className="px-5 py-3" />
                 </tr>
@@ -474,6 +496,26 @@ export default function ManageUsersPage() {
                         title={u.wa_enabled ? 'Click to disable WhatsApp automation (also disconnects their number)' : 'Click to enable WhatsApp automation'}
                       >
                         {u.wa_enabled ? 'Enabled' : 'Off'}
+                      </button>
+                    </td>
+                    <td className="px-5 py-3">
+                      <button
+                        onClick={() => handleToggleInbox(u)}
+                        disabled={!u.wa_inbox_enabled && (!u.is_active || !u.wa_enabled)}
+                        className={`text-xs font-semibold px-2.5 py-0.5 rounded-pill transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                          u.wa_inbox_enabled
+                            ? 'bg-teal-100 text-teal-700 hover:bg-gray-100 hover:text-gray-500'
+                            : 'bg-gray-100 text-gray-500 enabled:hover:bg-teal-100 enabled:hover:text-teal-700'
+                        }`}
+                        title={
+                          u.wa_inbox_enabled
+                            ? 'Click to stop saving this user’s WhatsApp chats'
+                            : !u.is_active || !u.wa_enabled
+                              ? 'The user must be active with WhatsApp enabled first'
+                              : 'Click to save this user’s WhatsApp chats in the CRM'
+                        }
+                      >
+                        {u.wa_inbox_enabled ? 'On' : 'Off'}
                       </button>
                     </td>
                     <td className="px-5 py-3">

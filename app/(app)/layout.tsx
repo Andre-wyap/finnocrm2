@@ -5,7 +5,7 @@ import { useRouter, usePathname } from 'next/navigation'
 import { signOut } from 'firebase/auth'
 import { auth } from '@/lib/firebase/client'
 import { useAuth } from '@/lib/auth/context'
-import { LogOut, Users, LayoutDashboard, UserCircle, ClipboardList, BarChart2, ShieldAlert, Menu, X, MessageCircle } from 'lucide-react'
+import { LogOut, Users, LayoutDashboard, UserCircle, ClipboardList, BarChart2, ShieldAlert, Menu, X, MessageCircle, Workflow } from 'lucide-react'
 import Link from 'next/link'
 import { cn } from '@/lib/utils'
 
@@ -58,11 +58,14 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           { href: '/leads/unassigned', label: 'Unassigned', icon: Users },
         ]
       : []),
+    ...(profile?.role === 'admin' || profile?.wa_inbox_enabled
+      ? [{ href: '/whatsapp', label: 'WhatsApp', icon: MessageCircle }]
+      : []),
     ...(profile?.role === 'admin'
       ? [
           { href: '/admin/users', label: 'Users',        icon: UserCircle },
           { href: '/admin/leads', label: 'Manage Leads', icon: ShieldAlert },
-          { href: '/admin/whatsapp', label: 'WhatsApp',  icon: MessageCircle },
+          { href: '/admin/whatsapp', label: 'WhatsApp Automation', icon: Workflow },
         ]
       : []),
     { href: '/profile', label: 'Profile', icon: UserCircle },
@@ -76,7 +79,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           {/* Mobile burger toggle */}
           <button
             onClick={() => setMenuOpen((v) => !v)}
-            className="sm:hidden text-white/80 hover:text-white transition-colors p-1.5 -ml-1.5 rounded-md hover:bg-white/10"
+            className="xl:hidden text-white/80 hover:text-white transition-colors p-1.5 -ml-1.5 rounded-md hover:bg-white/10"
             aria-label={menuOpen ? 'Close menu' : 'Open menu'}
             aria-expanded={menuOpen}
           >
@@ -85,13 +88,13 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           <span className="text-white font-extrabold tracking-tight text-lg select-none">
             FINNO.
           </span>
-          <nav className="hidden sm:flex items-center gap-1">
+          <nav className="hidden xl:flex items-center gap-0.5">
             {navLinks.map(({ href, label, icon: Icon }) => (
               <Link
                 key={href}
                 href={href}
                 className={cn(
-                  'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-colors',
+                  'flex items-center gap-1.5 px-2 py-1.5 rounded-md text-sm font-medium transition-colors whitespace-nowrap',
                   (href === '/' ? pathname === '/' : pathname.startsWith(href))
                     ? 'bg-white/15 text-white'
                     : 'text-white/70 hover:text-white hover:bg-white/10'
@@ -106,7 +109,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
         <div className="flex items-center gap-3">
           {profile ? (
-            <div className="text-right hidden sm:block">
+            <div className="text-right hidden sm:block xl:hidden 2xl:block">
               <p className="text-white text-sm font-medium leading-tight">{profile.full_name}</p>
               <p className="text-white/50 text-xs leading-tight">
                 {roleLabel[profile.role] ?? profile.role}
@@ -123,15 +126,15 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         </div>
       </header>
 
-      {/* Mobile menu — slides open below the header, hidden on sm+ */}
+      {/* Mobile menu — slides open below the header, hidden on xl+ */}
       {menuOpen && (
         <>
           <div
-            className="sm:hidden fixed inset-0 top-14 bg-black/30 z-30"
+            className="xl:hidden fixed inset-0 top-14 bg-black/30 z-30"
             onClick={() => setMenuOpen(false)}
             aria-hidden="true"
           />
-          <nav className="sm:hidden fixed top-14 inset-x-0 z-40 bg-finno-800 border-t border-white/10 shadow-lg px-4 py-3 flex flex-col gap-1">
+          <nav className="xl:hidden fixed top-14 inset-x-0 z-40 bg-finno-800 border-t border-white/10 shadow-lg px-4 py-3 flex flex-col gap-1">
             {profile ? (
               <div className="px-3 py-2 mb-1 border-b border-white/10">
                 <p className="text-white text-sm font-medium leading-tight">{profile.full_name}</p>

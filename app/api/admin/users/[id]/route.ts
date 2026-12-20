@@ -3,7 +3,7 @@ import { requireAdmin } from '@/lib/auth/admin-guard'
 import { withUser } from '@/lib/db/rls'
 import { adminAuth } from '@/lib/firebase/admin'
 import { isUuid } from '@/lib/validation'
-import { logoutInstance, deleteInstance } from '@/lib/wa/evolution'
+import { logoutInstance, deleteInstance, inboxIsConfigured, setInboxWebhook } from '@/lib/wa/evolution'
 import type { Role } from '@/types'
 
 const VALID_ROLES = new Set<Role>(['agent', 'team_leader', 'subadmin', 'admin'])
@@ -27,6 +27,7 @@ export async function PATCH(
     team_id?: string | null
     is_active?: boolean
     wa_enabled?: boolean
+    wa_inbox_enabled?: boolean
   }
   try { body = await req.json() } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 })
@@ -45,6 +46,12 @@ export async function PATCH(
   if (body.wa_enabled !== undefined && typeof body.wa_enabled !== 'boolean') {
     return NextResponse.json({ error: 'wa_enabled must be a boolean' }, { status: 422 })
   }
+  if (body.wa_inbox_enabled !== undefined && typeof body.wa_inbox_enabled !== 'boolean') {
+    return NextResponse.json({ error: 'wa_inbox_enabled must be a boolean' }, { status: 422 })
+  }
+  if (body.wa_inbox_enabled && !inboxIsConfigured()) {
+    return NextResponse.json({ error: 'The inbox isn’t set up on the server yet.' }, { status: 503 })
+  }
 
   const hasTeamId = 'team_id' in body
   if (hasTeamId && body.team_id !== null && body.team_id !== undefined && typeof body.team_id !== 'string') {
@@ -61,13 +68,17 @@ export async function PATCH(
 
   // Fetch current state (need firebase_uid for potential disable)
   const existing = await withUser(adminProfile.id, async (tx) => {
-    const rows = await tx<{ firebase_uid: string; is_active: boolean; role: Role; team_id: string | null }[]>`
-      SELECT firebase_uid, is_active, role, team_id FROM profiles WHERE id = ${id}::uuid LIMIT 1
+    const rows = await tx<{ firebase_uid: string; is_active: boolean; role: Role; team_id: string | null; wa_enabled: boolean }[]>`
+      SELECT firebase_uid, is_active, role, team_id, wa_enabled FROM profiles WHERE id = ${id}::uuid LIMIT 1
     `
     return rows[0] ?? null
   })
 
   if (!existing) return NextResponse.json({ error: 'User not found' }, { status: 404 })
+
+  if (body.wa_inbox_enabled && !(body.wa_enabled ?? existing.wa_enabled)) {
+    return NextResponse.json({ error: 'Turn on WhatsApp for this user first.' }, { status: 409 })
+  }
 
   if (normalizedTeamId) {
     const [team] = await withUser(adminProfile.id, (tx) =>
@@ -83,6 +94,9 @@ export async function PATCH(
   if (hasTeamId) updates.team_id = normalizedTeamId ?? null
   if (body.is_active !== undefined) updates.is_active = body.is_active
   if (body.wa_enabled !== undefined) updates.wa_enabled = body.wa_enabled
+  if (body.wa_inbox_enabled !== undefined) updates.wa_inbox_enabled = body.wa_inbox_enabled
+  // Turning WhatsApp back on later must not quietly bring the inbox back too.
+  if (body.wa_enabled === false) updates.wa_inbox_enabled = false
 
   if (Object.keys(updates).length === 0) {
     return NextResponse.json({ error: 'Nothing to update' }, { status: 400 })
@@ -144,6 +158,22 @@ export async function PATCH(
           WHERE profile_id = ${id}::uuid
         `
       })
+    }
+  }
+
+  // Best-effort: the webhook also checks the permission on every message, and the
+  // worker switches it on again once the number is connected.
+  if (body.wa_inbox_enabled !== undefined && body.wa_enabled !== false && inboxIsConfigured()) {
+    const [inst] = await withUser(adminProfile.id, (tx) =>
+      tx<{ instance_name: string }[]>`
+        SELECT instance_name FROM wa_instances
+        WHERE profile_id = ${id}::uuid AND status <> 'disconnected'
+      `
+    )
+    if (inst) {
+      await setInboxWebhook(inst.instance_name, body.wa_inbox_enabled).catch((e) =>
+        console.error('[admin/users PATCH] Could not change the inbox webhook:', e)
+      )
     }
   }
 

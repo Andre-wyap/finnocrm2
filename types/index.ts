@@ -91,6 +91,8 @@ export interface Profile {
   team_id: string | null
   is_active: boolean
   wa_enabled: boolean
+  /** Both WhatsApp switches on, as /api/me reports it. */
+  wa_inbox_enabled?: boolean
   created_at: string
 }
 
@@ -103,6 +105,37 @@ export interface WaInstance {
   connected_at: string | null
   created_at: string
   updated_at: string
+}
+
+/** One client's conversation with one user's number (§8d). */
+export interface WaChat {
+  id: string
+  owner_profile_id: string | null // null = the user was deleted
+  owner_name: string
+  phone: string | null // null = WhatsApp hides the number
+  contact_name: string | null
+  matched_by: 'phone' | 'claude' | 'user' | null
+  last_in_at: string | null
+  last_out_at: string | null
+  archived_at: string | null
+  needs_reply: boolean
+  lead_id: string | null
+  lead_name: string | null // null with a lead_id = a lead this user can't see
+  lead_status: LeadStatus | null
+  lead_agent_id: string | null
+  last_body?: string | null
+  last_media_type?: string | null
+  last_direction?: 'in' | 'out' | null
+}
+
+export interface WaChatMessage {
+  id: string
+  direction: 'in' | 'out'
+  source: 'live' | 'history' | 'crm'
+  body: string | null
+  media_type: string | null
+  sent_at: string
+  created_at: string
 }
 
 export interface WaMedia {

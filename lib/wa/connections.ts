@@ -1,5 +1,5 @@
 import type { Sql } from 'postgres'
-import { EvolutionError, getConnectionState } from '@/lib/wa/evolution'
+import { EvolutionError, getConnectionState, inboxIsConfigured, setInboxWebhook } from '@/lib/wa/evolution'
 import type { WaInstanceStatus } from '@/types'
 
 // Whether each user's number is really connected, asked from Evolution by the
@@ -41,10 +41,11 @@ export async function markDisconnected(sql: Sql, instanceName: string): Promise<
 /**
  * Keeps stored statuses fresh: connected numbers are rechecked every 10 minutes,
  * the others on every run, so a reconnected phone can send again straight away.
+ * Also sets the inbox webhook again, in case Evolution missed it earlier.
  */
 export async function refreshConnections(sql: Sql): Promise<void> {
-  const rows = await sql<{ instance_name: string }[]>`
-    SELECT wi.instance_name
+  const rows = await sql<{ instance_name: string; inbox: boolean }[]>`
+    SELECT wi.instance_name, p.wa_inbox_enabled AS inbox
     FROM wa_instances wi
     JOIN profiles p ON p.id = wi.profile_id AND p.is_active AND p.wa_enabled
     WHERE wi.status <> 'connected'
@@ -53,5 +54,11 @@ export async function refreshConnections(sql: Sql): Promise<void> {
     ORDER BY wi.status_checked_at NULLS FIRST
     LIMIT 10
   `
-  await Promise.all(rows.map((row) => checkConnection(sql, row.instance_name)))
+  const inboxReady = inboxIsConfigured()
+  await Promise.all(rows.map(async (row) => {
+    const state = await checkConnection(sql, row.instance_name)
+    if (state !== 'connected' || !row.inbox || !inboxReady) return
+    await setInboxWebhook(row.instance_name, true).catch(() =>
+      console.error('[wa/connections] Could not set the inbox webhook'))
+  }))
 }

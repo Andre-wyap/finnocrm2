@@ -9,6 +9,7 @@ import { insuranceAge } from '@/lib/age'
 import { whatsappChatUrl } from '@/lib/wa/phone'
 import { renderWhatsAppTemplate } from '@/lib/wa/render'
 import { AutoQuoteStatus } from '@/components/wa/AutoQuoteStatus'
+import { LeadChats } from '@/components/wa/LeadChats'
 import { flowDurationLabel } from '@/lib/wa/schedule'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -1020,6 +1021,8 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
           </div>
 
           <AutoQuoteStatus leadId={id} onChange={loadActivities} />
+
+          {(profile?.role === 'admin' || profile?.wa_inbox_enabled) && <LeadChats leadId={id} />}
 
           {profile?.wa_enabled && (
             <div className="rounded-card border border-teal-500/25 bg-teal-50/60 p-4 space-y-3">

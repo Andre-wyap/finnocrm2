@@ -342,3 +342,51 @@ GRANT EXECUTE ON FUNCTION current_user_team() TO app_user;
 GRANT EXECUTE ON FUNCTION get_reporting_agents(uuid, text, uuid, text) TO app_user;
 GRANT EXECUTE ON FUNCTION get_reporting_teams(uuid, text, text)        TO app_user;
 GRANT EXECUTE ON FUNCTION get_reporting_sources(uuid, text, uuid)      TO app_user;
+
+-- ─── WhatsApp inbox ───────────────────────────────────────────────────────────
+
+CREATE OR REPLACE FUNCTION current_user_has_inbox()
+  RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
+  SET search_path = public, pg_temp
+AS $$
+  SELECT COALESCE((
+    SELECT wa_enabled AND wa_inbox_enabled AND is_active
+    FROM profiles WHERE id = current_user_id()
+  ), false);
+$$;
+REVOKE ALL ON FUNCTION current_user_has_inbox() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION current_user_has_inbox() TO app_user;
+
+-- Archive chats when their user is removed.
+-- Covers both deleting and deactivating. Reactivating brings the chats back.
+CREATE OR REPLACE FUNCTION archive_removed_user_chats()
+  RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+  SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF TG_OP = 'DELETE' OR NOT NEW.is_active THEN
+    UPDATE wa_chats SET archived_at = now(), archive_reason = 'user_removed'
+    WHERE owner_profile_id = OLD.id AND archived_at IS NULL;
+  ELSE
+    UPDATE wa_chats SET archived_at = NULL, archive_reason = NULL
+    WHERE owner_profile_id = OLD.id AND archive_reason = 'user_removed';
+  END IF;
+  RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+END;
+$$;
+REVOKE ALL ON FUNCTION archive_removed_user_chats() FROM PUBLIC;
+
+CREATE TRIGGER profiles_archive_chats_on_delete
+  BEFORE DELETE ON profiles
+  FOR EACH ROW EXECUTE FUNCTION archive_removed_user_chats();
+CREATE TRIGGER profiles_archive_chats_on_deactivate
+  AFTER UPDATE OF is_active ON profiles
+  FOR EACH ROW WHEN (NEW.is_active IS DISTINCT FROM OLD.is_active)
+  EXECUTE FUNCTION archive_removed_user_chats();
+
+CREATE TRIGGER wa_chats_updated_at
+  BEFORE UPDATE ON wa_chats
+  FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+CREATE TRIGGER wa_common_replies_updated_at
+  BEFORE UPDATE ON wa_common_replies
+  FOR EACH ROW EXECUTE FUNCTION set_updated_at();

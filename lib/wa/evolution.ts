@@ -1,3 +1,5 @@
+import { WEBHOOK_EVENTS } from '@/lib/wa/incoming'
+
 /**
  * Thin server-side client for the self-hosted Evolution API (WhatsApp).
  * All calls carry the global apikey header — EVOLUTION_API_URL and
@@ -154,6 +156,33 @@ export async function deleteInstance(instanceName: string): Promise<void> {
   await evo(`/instance/delete/${encodeURIComponent(instanceName)}`, { method: 'DELETE' })
 }
 
+function webhookTarget(): { url: string; secret: string } | null {
+  const origin = process.env.NEXT_PUBLIC_APP_URL
+  const secret = process.env.WA_WEBHOOK_SECRET
+  return origin && secret ? { url: new URL('/api/wa/webhook', origin).toString(), secret } : null
+}
+
+export const inboxIsConfigured = (): boolean => webhookTarget() !== null
+
+/** Start or stop passing this number's messages to the CRM inbox. Safe to repeat. */
+export async function setInboxWebhook(instanceName: string, enabled: boolean): Promise<void> {
+  const target = webhookTarget()
+  if (!target) throw new Error('WA_WEBHOOK_SECRET or NEXT_PUBLIC_APP_URL is not set')
+  await evo(`/webhook/set/${encodeURIComponent(instanceName)}`, {
+    method: 'POST',
+    body: {
+      webhook: {
+        enabled,
+        url: target.url,
+        headers: { 'x-webhook-secret': target.secret },
+        byEvents: false,
+        base64: false,
+        events: enabled ? WEBHOOK_EVENTS : [],
+      },
+    },
+  })
+}
+
 /**
  * Whether the number is on WhatsApp. Null when Evolution gives no clear answer,
  * so a lead is only ever flagged on a definite no.
@@ -167,15 +196,17 @@ export async function isOnWhatsApp(instanceName: string, number: string): Promis
   return typeof exists === 'boolean' ? exists : null
 }
 
+/** Returns WhatsApp's ID for the message. */
 export async function sendText(
   instanceName: string,
   number: string,
   text: string
-): Promise<unknown> {
-  return evo(`/message/sendText/${encodeURIComponent(instanceName)}`, {
-    method: 'POST',
-    body: { number, text },
-  })
+): Promise<string | null> {
+  const sent = await evo<{ key?: { id?: string } } | null>(
+    `/message/sendText/${encodeURIComponent(instanceName)}`,
+    { method: 'POST', body: { number, text } }
+  )
+  return sent?.key?.id ?? null
 }
 
 export async function sendMedia(
