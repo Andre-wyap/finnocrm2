@@ -14,6 +14,7 @@ import {
   type BulkFlowOutcome,
 } from '@/components/wa/BulkFlowAction'
 import { AlertTriangle, ClipboardList, Search, Star, X } from 'lucide-react'
+import { LeadPhoneCard } from '@/components/LeadPhoneCard'
 import { cn } from '@/lib/utils'
 import { setLeadNav } from '@/lib/lead-nav'
 import { insuranceAge } from '@/lib/age'
@@ -101,8 +102,9 @@ function TextCell({
 }
 
 function SelectCell({
-  value, options, onCommit, saving, className, placeholder,
+  label, value, options, onCommit, saving, className, placeholder,
 }: {
+  label: string
   value: string
   options: { value: string; label: string }[]
   onCommit: (next: string) => void
@@ -112,6 +114,7 @@ function SelectCell({
 }) {
   return (
     <select
+      aria-label={label}
       value={value}
       disabled={saving}
       onChange={(e) => onCommit(e.target.value)}
@@ -398,15 +401,46 @@ export default function LeadsPage() {
     setSelectedIds(new Set(outcome.skipped.map((item) => item.lead_id)))
   }
 
+  // Shared by the desktop grid and the phone cards.
+  function statusCell(lead: LeadRow, className?: string) {
+    return (
+      <SelectCell
+        label={`Status of ${lead.full_name}`}
+        value={lead.status}
+        options={STATUS_CELL_OPTS}
+        saving={savingCells.has(`${lead.id}:status`)}
+        onCommit={(next) => saveField(lead, 'status', next)}
+        className={cn('font-semibold rounded-pill', STATUS_STYLES[lead.status], className)}
+      />
+    )
+  }
+
+  function assigneeCell(lead: LeadRow, className?: string) {
+    return (
+      <SelectCell
+        label={`Assign ${lead.full_name} to`}
+        value={lead.agent_id ?? ''}
+        placeholder="unassigned"
+        options={users.map((u) => ({
+          value: u.id,
+          label: u.team_name ? `${u.full_name} (${u.team_name})` : u.full_name,
+        }))}
+        saving={savingCells.has(`${lead.id}:agent`)}
+        onCommit={(next) => saveAssignment(lead, next)}
+        className={cn(lead.agent_id ? 'text-text-secondary' : 'text-border italic', className)}
+      />
+    )
+  }
+
   if (!canAccessPage) return null
 
   const hasFilters =
     search || statusFilter || productFilter || (view === 'all' && (agentFilter || teamFilter))
 
   return (
-    <div className="space-y-5">
+    <div className="phone-fields space-y-5">
       {/* Header + filters */}
-      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-center gap-3">
         <div className="flex items-center gap-2 flex-1 min-w-0">
           <ClipboardList size={20} className="text-finno-500 shrink-0" />
           <h1 className="text-2xl font-bold text-text-primary">Leads</h1>
@@ -416,8 +450,8 @@ export default function LeadsPage() {
             </span>
           )}
         </div>
-        <div className="flex flex-wrap gap-2 items-center">
-          <div className="relative">
+        <div className="grid grid-cols-2 gap-2 items-center sm:flex sm:flex-wrap">
+          <div className="relative col-span-2">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-secondary pointer-events-none" />
             <Input
               type="search"
@@ -425,7 +459,7 @@ export default function LeadsPage() {
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search name, mobile, email"
               aria-label="Search leads"
-              className="h-9 text-xs w-56 pl-8 pr-8"
+              className="h-11 sm:h-9 text-xs w-full sm:w-56 pl-8 pr-8"
             />
             {search && (
               <button
@@ -441,14 +475,14 @@ export default function LeadsPage() {
           <Select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="h-9 text-xs w-32"
+            className="h-11 sm:h-9 text-xs sm:w-32"
           >
             {STATUS_OPTS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </Select>
           <Select
             value={productFilter}
             onChange={(e) => setProductFilter(e.target.value)}
-            className="h-9 text-xs w-36"
+            className="h-11 sm:h-9 text-xs sm:w-36"
           >
             {PRODUCT_OPTS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </Select>
@@ -456,7 +490,7 @@ export default function LeadsPage() {
             <Select
               value={agentFilter}
               onChange={(e) => setAgentFilter(e.target.value)}
-              className="h-9 text-xs w-40"
+              className="h-11 sm:h-9 text-xs sm:w-40"
             >
               <option value="">All Users</option>
               {users.map((u) => (
@@ -470,7 +504,7 @@ export default function LeadsPage() {
             <Select
               value={teamFilter}
               onChange={(e) => setTeamFilter(e.target.value)}
-              className="h-9 text-xs w-36"
+              className="h-11 sm:h-9 text-xs sm:w-36"
             >
               <option value="">All Teams</option>
               {teamOptions.map((t) => (
@@ -481,7 +515,7 @@ export default function LeadsPage() {
           {hasFilters && (
             <button
               onClick={() => { setSearch(''); setStatusFilter(''); setProductFilter(''); setAgentFilter(''); setTeamFilter('') }}
-              className="text-xs text-finno-500 hover:underline shrink-0"
+              className="col-span-2 py-2 sm:py-0 text-sm sm:text-xs text-finno-500 hover:underline shrink-0"
             >
               Clear
             </button>
@@ -584,9 +618,37 @@ export default function LeadsPage() {
           </div>
         ) : (
           <>
+            {/* Phones: one stacked card per lead instead of the wide grid */}
+            <div className="sm:hidden">
+              <label className="flex items-center gap-3 px-4 py-3 border-b border-border bg-surface-subtle text-sm font-medium text-text-secondary">
+                <input
+                  ref={(el) => { if (el) el.indeterminate = someSelected }}
+                  type="checkbox"
+                  checked={allSelected}
+                  onChange={toggleAll}
+                  className="accent-finno-500 w-5 h-5"
+                />
+                Select All
+              </label>
+              <ul className="divide-y divide-border">
+                {leads.map((lead) => (
+                  <LeadPhoneCard
+                    key={lead.id}
+                    lead={lead}
+                    selected={selectedIds.has(lead.id)}
+                    onToggle={() => toggleRow(lead.id)}
+                    onOpen={() => openLead(lead.id)}
+                    status={statusCell(lead, 'min-h-11 pl-3 pr-8')}
+                    statusStyle={STATUS_STYLES[lead.status]}
+                    assignee={assigneeCell(lead, 'min-h-11 pl-3 pr-8 text-text-primary!')}
+                  />
+                ))}
+              </ul>
+            </div>
+
             {/* The pane scrolls in both directions: the header row stays pinned
                 on vertical scroll, the checkbox + name columns on horizontal. */}
-            <div className="overflow-auto max-h-[70vh]">
+            <div className="hidden sm:block overflow-auto max-h-[70vh]">
               <table className="w-full border-separate border-spacing-0 text-sm">
                 <thead>
                   <tr>
@@ -682,26 +744,10 @@ export default function LeadsPage() {
                           {age ?? <Empty />}
                         </td>
                         <td className={TD}>
-                          <SelectCell
-                            value={lead.status}
-                            options={STATUS_CELL_OPTS}
-                            saving={savingCells.has(`${lead.id}:status`)}
-                            onCommit={(next) => saveField(lead, 'status', next)}
-                            className={cn('font-semibold rounded-pill', STATUS_STYLES[lead.status])}
-                          />
+                          {statusCell(lead)}
                         </td>
                         <td className={TD}>
-                          <SelectCell
-                            value={lead.agent_id ?? ''}
-                            placeholder="unassigned"
-                            options={users.map((u) => ({
-                              value: u.id,
-                              label: u.team_name ? `${u.full_name} (${u.team_name})` : u.full_name,
-                            }))}
-                            saving={savingCells.has(`${lead.id}:agent`)}
-                            onCommit={(next) => saveAssignment(lead, next)}
-                            className={lead.agent_id ? 'text-text-secondary' : 'text-border italic'}
-                          />
+                          {assigneeCell(lead)}
                         </td>
                         <td className={cn(TD, 'text-text-secondary')}>
                           {lead.source ? (

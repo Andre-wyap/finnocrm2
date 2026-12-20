@@ -14,7 +14,7 @@ import { flowDurationLabel } from '@/lib/wa/schedule'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
-import { StatusBadge } from '@/components/ui/badge'
+import { STATUS_LABELS, StatusBadge } from '@/components/ui/badge'
 import {
   AlertTriangle, ArrowLeft, MessageCircle, MessageSquare, Phone,
   ArrowRight, Edit2, UserCheck, Send, Archive, ArchiveRestore,
@@ -651,7 +651,7 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
   const hasRunningWaFlow = activeWaRun?.status === 'running'
 
   return (
-    <div>
+    <div className="phone-fields">
       {/* Back to the list (top of page). Previous/Next between leads live in the
           status box on the right. */}
       <div className="flex items-center gap-2 mb-4">
@@ -701,11 +701,26 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
         </div>
       </div>
 
+      {/* Phones: the panels stack, which puts the status box far down the page,
+          so the same field is repeated here. */}
+      <div className="sm:hidden mb-4">
+        <Select
+          id="status-top"
+          label="Status"
+          value={draft.status}
+          onChange={(e) => setField('status', e.target.value as LeadStatus)}
+        >
+          {(Object.keys(STATUS_LABELS) as LeadStatus[]).map((s) => (
+            <option key={s} value={s}>{STATUS_LABELS[s]}</option>
+          ))}
+        </Select>
+      </div>
+
       {/* Two-panel layout */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
 
         {/* ── Left: Customer info ─────────────────────────────────────────── */}
-        <div className="bg-surface-base rounded-card shadow-[0_1px_3px_rgba(0,0,0,0.07),0_4px_16px_rgba(0,0,0,0.05)] p-6 space-y-4">
+        <div className="bg-surface-base rounded-card shadow-[0_1px_3px_rgba(0,0,0,0.07),0_4px_16px_rgba(0,0,0,0.05)] p-4 sm:p-6 space-y-4">
           <h2 className="text-sm font-semibold uppercase tracking-wide text-text-secondary">
             Customer Information
           </h2>
@@ -717,7 +732,7 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
             required
           />
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 items-end gap-3">
             <Input
               label={dobAge !== null ? `Date of Birth · Age ${dobAge}` : 'Date of Birth'}
               type="date"
@@ -834,9 +849,9 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
 
           {/* Read-only fields */}
           <div className="pt-2 border-t border-border space-y-2">
-            <div className="flex justify-between text-sm">
+            <div className="flex justify-between gap-3 text-sm">
               <span className="text-text-secondary">Source</span>
-              <span className="font-medium text-text-primary">{lead.source}</span>
+              <span className="text-right min-w-0 [overflow-wrap:anywhere] font-medium text-text-primary">{lead.source}</span>
             </div>
             <div className="flex justify-between text-sm">
               <span className="text-text-secondary">Assigned Agent</span>
@@ -885,15 +900,20 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
           )}
 
           {/* Save / Discard */}
-          {saveError && <p className="text-sm text-red-500">{saveError}</p>}
-          {dirty && (
-            <div className="flex gap-3 pt-2">
-              <Button onClick={handleSave} loading={saving} className="flex-1">
-                Save Changes
-              </Button>
-              <Button variant="ghost" onClick={handleDiscard} disabled={saving}>
-                Discard
-              </Button>
+          {/* Stays at the bottom of the screen on phones while there are edits */}
+          {(saveError || dirty) && (
+            <div className="space-y-4 max-sm:sticky max-sm:bottom-0 max-sm:z-10 max-sm:-mx-4 max-sm:border-t max-sm:border-border max-sm:bg-surface-base max-sm:px-4 max-sm:py-3">
+              {saveError && <p className="text-sm text-red-500">{saveError}</p>}
+              {dirty && (
+                <div className="flex gap-3 sm:pt-2">
+                  <Button onClick={handleSave} loading={saving} className="flex-1">
+                    Save Changes
+                  </Button>
+                  <Button variant="ghost" onClick={handleDiscard} disabled={saving}>
+                    Discard
+                  </Button>
+                </div>
+              )}
             </div>
           )}
 
@@ -933,7 +953,7 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
         </div>
 
         {/* ── Right: Activity feed ────────────────────────────────────────── */}
-        <div className="bg-surface-base rounded-card shadow-[0_1px_3px_rgba(0,0,0,0.07),0_4px_16px_rgba(0,0,0,0.05)] p-6 flex flex-col gap-5">
+        <div className="bg-surface-base rounded-card shadow-[0_1px_3px_rgba(0,0,0,0.07),0_4px_16px_rgba(0,0,0,0.05)] p-4 sm:p-6 flex flex-col gap-5">
           <h2 className="text-sm font-semibold uppercase tracking-wide text-text-secondary">
             Activity History
           </h2>
@@ -999,7 +1019,7 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
                 size="sm"
                 onClick={() => handleSaveAndGo(prevId)}
                 disabled={!prevId || navigating}
-                className="flex items-center justify-center gap-1"
+                className="max-sm:px-2 whitespace-nowrap flex items-center justify-center gap-1"
               >
                 <ChevronLeft size={15} /> Previous
               </Button>
@@ -1008,7 +1028,7 @@ export default function LeadDetailPage({ params }: { params: Promise<{ id: strin
                 onClick={() => handleSaveAndGo(nextId)}
                 disabled={!nextId || navigating}
                 loading={navigating}
-                className="flex items-center justify-center gap-1"
+                className="max-sm:px-2 whitespace-nowrap flex items-center justify-center gap-1"
               >
                 Next & Save <ChevronRight size={15} />
               </Button>
