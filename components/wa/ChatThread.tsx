@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Send } from 'lucide-react'
 import { apiFetch } from '@/lib/api/client'
+import { AnswerPicker } from '@/components/wa/AnswerPicker'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import type { WaChat, WaChatMessage } from '@/types'
@@ -185,6 +186,11 @@ export function ChatThread({ chatId, myId, onChat, onSent, className }: ChatThre
           ) : (
             <>
               {sendError && <p role="alert" className="mb-2 text-sm text-red-500">{sendError}</p>}
+              <AnswerPicker
+                chat={chat}
+                disabled={sending}
+                onPick={(answer) => setText((current) => (current.trim() ? `${current.trimEnd()}\n\n${answer}` : answer))}
+              />
               <div className="flex items-end gap-2">
                 <textarea
                   value={text}

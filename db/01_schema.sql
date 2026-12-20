@@ -286,6 +286,7 @@ CREATE TABLE wa_common_replies (
   source_file_id uuid REFERENCES wa_knowledge_files(id) ON DELETE SET NULL,
   system_key     text UNIQUE CHECK (system_key IN ('quote_details_needed')),
   status         text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'approved')),
+  review_note    text,                       -- what to check before approving
   auto_send      boolean NOT NULL DEFAULT false,  -- not used in version 1
   is_active      boolean NOT NULL DEFAULT true,
   created_by     uuid REFERENCES profiles(id) ON DELETE SET NULL,

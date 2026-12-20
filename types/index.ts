@@ -256,3 +256,17 @@ export interface Activity {
   new_value: string | null
   created_at: string
 }
+
+/** An answer to a common client question. Only approved ones can be used in chats. */
+export interface WaReply {
+  id: string
+  topic: string
+  /** When to use it. */
+  summary: string
+  body: string
+  keywords: string[]
+  status: 'draft' | 'approved'
+  /** What the admin should check before approving. */
+  review_note: string | null
+  updated_at: string
+}

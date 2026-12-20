@@ -8,6 +8,7 @@ import { SYSTEM_TEMPLATE_PLACEHOLDERS } from '@/lib/auto-quote/quote'
 import { AutoQuoteManager } from '@/components/wa/AutoQuoteManager'
 import { ChatArchive } from '@/components/wa/ChatArchive'
 import { FlowManager } from '@/components/wa/FlowManager'
+import { KnowledgeManager } from '@/components/wa/KnowledgeManager'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Dialog } from '@/components/ui/dialog'
@@ -22,7 +23,7 @@ const PLACEHOLDERS = [
   '{{product_interest}}',
 ]
 
-const TABS = { templates: 'Templates', flows: 'Flows', auto_quote: 'Auto Quote', archive: 'Chat Archive' } as const
+const TABS = { templates: 'Templates', flows: 'Flows', auto_quote: 'Auto Quote', knowledge: 'Knowledge', archive: 'Chat Archive' } as const
 type Tab = keyof typeof TABS
 
 const EMPTY_FORM = { name: '', body: '', is_active: true }
@@ -163,7 +164,7 @@ export default function WhatsAppAdminPage() {
             <h1 className="text-2xl font-bold text-text-primary">WhatsApp Automation</h1>
           </div>
           <p className="text-sm text-text-secondary mt-1">
-            Manage reusable messages, timed follow-up flows and the auto quote.
+            Manage reusable messages, timed follow-up flows, the auto quote and your answers to common questions.
           </p>
         </div>
         {activeTab === 'templates' && (
@@ -173,12 +174,12 @@ export default function WhatsAppAdminPage() {
         )}
       </div>
 
-      <div className="flex gap-1 border-b border-border">
+      <div className="flex gap-1 overflow-x-auto border-b border-border">
         {(Object.keys(TABS) as Tab[]).map((tab) => (
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
-            className={`border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors ${
+            className={`shrink-0 border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors ${
               activeTab === tab
                 ? 'border-finno-500 text-finno-500'
                 : 'border-transparent text-text-secondary hover:text-text-primary'
@@ -191,6 +192,8 @@ export default function WhatsAppAdminPage() {
 
       {activeTab === 'archive' ? (
         <ChatArchive />
+      ) : activeTab === 'knowledge' ? (
+        <KnowledgeManager />
       ) : activeTab === 'auto_quote' ? (
         <AutoQuoteManager templates={quoteTemplates} onEditTemplate={openEdit} />
       ) : activeTab === 'flows' ? (
