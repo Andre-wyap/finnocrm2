@@ -530,8 +530,8 @@ function ClaudeSection() {
     <SectionCard title="Claude">
       <div className="space-y-4 text-sm text-text-secondary">
         <p>
-          Claude can read your WhatsApp chats, match them to leads and keep details up to date. It can’t send
-          messages. In Claude, go to Settings → Connectors → Add custom connector and paste this address:
+          Claude can read your WhatsApp chats, add and update leads, and send replies from your number when you ask
+          it to. It can’t delete anything. In Claude, go to Settings → Connectors → Add custom connector and paste this address:
         </p>
         {info && (
           <div className="flex items-center gap-2">

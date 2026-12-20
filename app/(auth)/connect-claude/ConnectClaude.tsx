@@ -67,9 +67,10 @@ export function ConnectClaude({ params, problem }: { params: Record<string, stri
                   <ul className="list-disc space-y-1 pl-5">
                     <li>read {profile.role === 'admin' ? 'everyone’s' : 'your'} WhatsApp chats and leads</li>
                     <li>match chats to leads</li>
-                    <li>fill in client details, add remarks and move stages</li>
+                    <li>add, update and assign leads, as far as your own role allows</li>
+                    <li>send WhatsApp replies from your number when you ask it to</li>
                   </ul>
-                  <p className="font-medium text-text-primary">It can’t send WhatsApp messages.</p>
+                  <p className="font-medium text-text-primary">It can’t delete anything.</p>
                 </div>
                 {error && <p role="alert" className="text-red-500">{error}</p>}
                 <div className="flex gap-3">
