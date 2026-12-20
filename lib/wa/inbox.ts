@@ -7,7 +7,10 @@ import { normalizeWhatsAppNumber } from './phone.ts'
 
 export type SaveResult = 'saved' | 'duplicate' | 'ignored'
 
-type ChatRow = { id: string; phone: string | null; lid: string | null; lead_id: string | null; archived: boolean }
+type ChatRow = {
+  id: string; phone: string | null; lid: string | null
+  lead_id: string | null; matched_by: string | null; archived: boolean
+}
 
 /** The newest open lead with this number that is assigned to the number's user. */
 async function findLead(tx: TransactionSql, ownerId: string, phone: string): Promise<string | null> {
@@ -87,7 +90,7 @@ export async function saveIncomingMessage(sql: Sql, message: IncomingMessage): P
     await tx`SELECT pg_advisory_xact_lock(hashtext('wa_inbox'), hashtext(${owner.id}))`
 
     const found = await tx<ChatRow[]>`
-      SELECT id, phone, lid, lead_id, archived_at IS NOT NULL AS archived
+      SELECT id, phone, lid, lead_id, matched_by, archived_at IS NOT NULL AS archived
       FROM wa_chats
       WHERE owner_profile_id = ${owner.id}::uuid AND (phone = ${phone} OR lid = ${lid})
       ORDER BY (phone IS NOT DISTINCT FROM ${phone}) DESC
@@ -98,7 +101,7 @@ export async function saveIncomingMessage(sql: Sql, message: IncomingMessage): P
       ;[chat] = await tx<ChatRow[]>`
         INSERT INTO wa_chats (owner_profile_id, owner_name, phone, lid)
         VALUES (${owner.id}::uuid, ${owner.full_name}, ${phone}, ${lid})
-        RETURNING id, phone, lid, lead_id, false AS archived
+        RETURNING id, phone, lid, lead_id, matched_by, false AS archived
       `
     }
     if (chat.archived) return 'ignored'
@@ -121,7 +124,8 @@ export async function saveIncomingMessage(sql: Sql, message: IncomingMessage): P
     }
 
     const knownPhone = chat.phone ?? phone
-    const leadId = knownPhone ? await findLead(tx, owner.id, knownPhone) : null
+    // 'user' without a lead means they unlinked it, so it stays that way.
+    const leadId = knownPhone && chat.matched_by !== 'user' ? await findLead(tx, owner.id, knownPhone) : null
     const at = message.sentAt
     await tx`
       UPDATE wa_chats SET

@@ -15,6 +15,7 @@ DROP TABLE IF EXISTS wa_chats CASCADE;
 DROP TABLE IF EXISTS wa_common_replies CASCADE;
 DROP TABLE IF EXISTS wa_knowledge_files CASCADE;
 DROP TABLE IF EXISTS wa_ai_usage CASCADE;
+DROP TABLE IF EXISTS claude_connections CASCADE;
 DROP TABLE IF EXISTS medical_prices CASCADE;
 DROP TABLE IF EXISTS wa_worker_lock CASCADE;
 DROP TABLE IF EXISTS wa_jobs      CASCADE;
@@ -348,6 +349,29 @@ CREATE TABLE wa_ai_usage (
   cost_usd      numeric(10, 4) NOT NULL DEFAULT 0
 );
 
+-- ─── Claude connector ─────────────────────────────────────────────────────────
+-- One row per connection. Codes and tokens are stored only as SHA-256 hashes.
+CREATE TABLE claude_connections (
+  id                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  profile_id         uuid NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  -- Set when the user taps Allow, cleared when Claude swaps the code for tokens.
+  code_hash          text UNIQUE,
+  code_expires_at    timestamptz,
+  code_challenge     text NOT NULL,
+  redirect_uri       text NOT NULL,
+  access_hash        text UNIQUE,
+  access_expires_at  timestamptz,
+  refresh_hash       text UNIQUE,
+  refresh_expires_at timestamptz,
+  -- The token before the last swap: accepted for a minute in case the reply got lost.
+  prev_refresh_hash  text,
+  refreshed_at       timestamptz,
+  last_used_at       timestamptz,
+  created_at         timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_claude_connections_profile ON claude_connections(profile_id);
+CREATE INDEX idx_claude_connections_prev_refresh ON claude_connections(prev_refresh_hash);
+
 -- ─── 3. Indexes ───────────────────────────────────────────────────────────────
 CREATE INDEX idx_leads_assigned_agent  ON leads(assigned_agent_id);
 CREATE INDEX idx_leads_status          ON leads(status);
@@ -401,6 +425,11 @@ GRANT SELECT, INSERT, UPDATE ON wa_chats, wa_messages, wa_suggestions, wa_ai_usa
 GRANT SELECT ON wa_common_replies TO intake_role;
 -- To merge two chats with the same client.
 GRANT DELETE ON wa_chats TO intake_role;
+
+-- Sign-in runs on the privileged connection: there is no signed-in user yet.
+GRANT SELECT, INSERT, UPDATE, DELETE ON claude_connections TO intake_role;
+-- Users can see and remove their own connections, but never the hashes.
+GRANT SELECT (id, profile_id, last_used_at, created_at), DELETE ON claude_connections TO app_user;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 REVOKE CREATE ON SCHEMA public FROM app_user;
 REVOKE CREATE ON SCHEMA public FROM intake_role;
@@ -811,6 +840,14 @@ CREATE POLICY wa_common_replies_select ON wa_common_replies FOR SELECT USING (
 );
 
 CREATE POLICY wa_ai_usage_select ON wa_ai_usage FOR SELECT USING (current_user_role() = 'admin');
+
+-- Claude connector: users see and remove only their own connections.
+ALTER TABLE claude_connections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE claude_connections FORCE ROW LEVEL SECURITY;
+CREATE POLICY claude_connections_select ON claude_connections FOR SELECT
+  USING (profile_id = current_user_id());
+CREATE POLICY claude_connections_delete ON claude_connections FOR DELETE
+  USING (profile_id = current_user_id());
 
 CREATE POLICY wa_instances_select ON wa_instances FOR SELECT USING (
   profile_id = current_user_id() OR current_user_role() = 'admin'

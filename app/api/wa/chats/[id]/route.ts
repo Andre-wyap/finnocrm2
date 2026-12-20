@@ -26,7 +26,7 @@ export async function GET(req: NextRequest, { params }: Params): Promise<NextRes
   return NextResponse.json(result)
 }
 
-/** Links the chat to a lead. */
+/** Links the chat to a lead, or unlinks it with null. */
 export async function PATCH(req: NextRequest, { params }: Params): Promise<NextResponse> {
   const { profile, error } = await requireAuth(req)
   if (error) return error
@@ -35,7 +35,7 @@ export async function PATCH(req: NextRequest, { params }: Params): Promise<NextR
 
   const body = await req.json().catch(() => null) as { lead_id?: unknown } | null
   const leadId = body?.lead_id
-  if (!isUuid(leadId)) return NextResponse.json({ error: 'Invalid lead_id' }, { status: 422 })
+  if (leadId !== null && !isUuid(leadId)) return NextResponse.json({ error: 'Invalid lead_id' }, { status: 422 })
 
   const linked = await withUser(profile.id, (tx) => linkChat(tx, id, leadId, 'user'))
   if (!linked) return NextResponse.json({ error: 'You can’t link this chat to that lead.' }, { status: 404 })

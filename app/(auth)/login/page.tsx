@@ -9,6 +9,12 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent } from '@/components/ui/card'
 
+/** Back to the Connect Claude page if that's where they came from; nowhere else is allowed. */
+function afterLogin(): string {
+  const next = new URLSearchParams(window.location.search).get('next')
+  return next?.startsWith('/connect-claude?') ? next : '/'
+}
+
 export default function LoginPage() {
   const router = useRouter()
   const { user, loading } = useAuth()
@@ -25,7 +31,7 @@ export default function LoginPage() {
   const [resetError,    setResetError]    = useState('')
 
   useEffect(() => {
-    if (!loading && user) router.replace('/')
+    if (!loading && user) router.replace(afterLogin())
   }, [user, loading, router])
 
   if (loading || user) return null
@@ -36,7 +42,7 @@ export default function LoginPage() {
     setSubmitting(true)
     try {
       await signInWithEmailAndPassword(auth, email, password)
-      router.replace('/')
+      router.replace(afterLogin())
     } catch {
       setError('Invalid email or password. Please try again.')
     } finally {

@@ -398,3 +398,11 @@ CREATE POLICY wa_common_replies_select ON wa_common_replies FOR SELECT USING (
 );
 
 CREATE POLICY wa_ai_usage_select ON wa_ai_usage FOR SELECT USING (current_user_role() = 'admin');
+
+-- Claude connector: users see and remove only their own connections.
+ALTER TABLE claude_connections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE claude_connections FORCE ROW LEVEL SECURITY;
+CREATE POLICY claude_connections_select ON claude_connections FOR SELECT
+  USING (profile_id = current_user_id());
+CREATE POLICY claude_connections_delete ON claude_connections FOR DELETE
+  USING (profile_id = current_user_id());

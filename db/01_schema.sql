@@ -318,6 +318,29 @@ CREATE TABLE wa_ai_usage (
   cost_usd      numeric(10, 4) NOT NULL DEFAULT 0
 );
 
+-- ─── Claude connector ─────────────────────────────────────────────────────────
+-- One row per connection. Codes and tokens are stored only as SHA-256 hashes.
+CREATE TABLE claude_connections (
+  id                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  profile_id         uuid NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  -- Set when the user taps Allow, cleared when Claude swaps the code for tokens.
+  code_hash          text UNIQUE,
+  code_expires_at    timestamptz,
+  code_challenge     text NOT NULL,
+  redirect_uri       text NOT NULL,
+  access_hash        text UNIQUE,
+  access_expires_at  timestamptz,
+  refresh_hash       text UNIQUE,
+  refresh_expires_at timestamptz,
+  -- The token before the last swap: accepted for a minute in case the reply got lost.
+  prev_refresh_hash  text,
+  refreshed_at       timestamptz,
+  last_used_at       timestamptz,
+  created_at         timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_claude_connections_profile ON claude_connections(profile_id);
+CREATE INDEX idx_claude_connections_prev_refresh ON claude_connections(prev_refresh_hash);
+
 -- ─── Indexes ──────────────────────────────────────────────────────────────────
 
 CREATE INDEX idx_leads_assigned_agent   ON leads(assigned_agent_id);
@@ -378,3 +401,8 @@ GRANT SELECT, INSERT, UPDATE ON wa_chats, wa_messages, wa_suggestions, wa_ai_usa
 GRANT SELECT ON wa_common_replies TO intake_role;
 -- To merge two chats with the same client.
 GRANT DELETE ON wa_chats TO intake_role;
+
+-- Sign-in runs on the privileged connection: there is no signed-in user yet.
+GRANT SELECT, INSERT, UPDATE, DELETE ON claude_connections TO intake_role;
+-- Users can see and remove their own connections, but never the hashes.
+GRANT SELECT (id, profile_id, last_used_at, created_at), DELETE ON claude_connections TO app_user;

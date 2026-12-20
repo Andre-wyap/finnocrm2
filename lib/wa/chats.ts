@@ -90,10 +90,13 @@ export async function getMessages(tx: TransactionSql, chatId: string, limit: num
 
 /** False when the caller can't see the lead or may not change the chat. */
 export async function linkChat(
-  tx: TransactionSql, chatId: string, leadId: string, by: 'user' | 'claude'
+  tx: TransactionSql, chatId: string, leadId: string | null, by: 'user' | 'claude'
 ): Promise<boolean> {
-  const [lead] = await tx`SELECT 1 FROM leads WHERE id = ${leadId}::uuid`
-  if (!lead) return false
+  if (leadId) {
+    const [lead] = await tx`SELECT 1 FROM leads WHERE id = ${leadId}::uuid`
+    if (!lead) return false
+  }
+  // An unlinked chat keeps matched_by = 'user', so Claude doesn't link it again.
   const rows = await tx`
     UPDATE wa_chats SET lead_id = ${leadId}::uuid, matched_by = ${by}
     WHERE id = ${chatId}::uuid AND archived_at IS NULL

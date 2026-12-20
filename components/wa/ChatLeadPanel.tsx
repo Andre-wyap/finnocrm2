@@ -177,12 +177,43 @@ function LeadDetails({ leadId, onChange }: { leadId: string; onChange: () => voi
   )
 }
 
-export function ChatLeadPanel({ chat, canLink, onChange }: { chat: WaChat; canLink: boolean; onChange: () => void }) {
-  if (chat.lead_id && chat.lead_name) {
-    return <LeadDetails key={chat.lead_id} leadId={chat.lead_id} onChange={onChange} />
+function Unlink({ chat, onChange }: { chat: WaChat; onChange: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function unlink() {
+    setBusy(true)
+    setError('')
+    const res = await apiFetch(`/api/wa/chats/${chat.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ lead_id: null }),
+    }).catch(() => null)
+    setBusy(false)
+    if (res?.ok) onChange()
+    else setError('Not unlinked. Please try again.')
   }
+
+  return (
+    <div className="border-t border-border pt-4 text-xs text-text-secondary">
+      {chat.matched_by === 'claude' ? 'Linked by Claude. ' : ''}Wrong lead?{' '}
+      <button type="button" disabled={busy} onClick={unlink} className="font-medium text-finno-500 hover:underline">
+        Unlink
+      </button>
+      {error && <p role="alert" className="mt-1 text-red-500">{error}</p>}
+    </div>
+  )
+}
+
+export function ChatLeadPanel({ chat, canLink, onChange }: { chat: WaChat; canLink: boolean; onChange: () => void }) {
   if (chat.lead_id) {
-    return <p className="text-sm text-text-secondary">This chat’s lead is now assigned to someone else.</p>
+    return (
+      <div className="space-y-5">
+        {chat.lead_name
+          ? <LeadDetails key={chat.lead_id} leadId={chat.lead_id} onChange={onChange} />
+          : <p className="text-sm text-text-secondary">This chat’s lead is now assigned to someone else.</p>}
+        {canLink && <Unlink chat={chat} onChange={onChange} />}
+      </div>
+    )
   }
   if (!canLink) return <p className="text-sm text-text-secondary">This chat isn’t linked to a lead.</p>
   return <LinkLead chat={chat} onChange={onChange} />

@@ -438,6 +438,67 @@ function WhatsAppSection({ savesChats }: { savesChats: boolean }) {
   )
 }
 
+// ── Claude connector (inbox users and admins) ───────────────────────────────
+
+function ClaudeSection() {
+  const [info, setInfo] = useState<{ url: string; last_used_at: string | null } | null>(null)
+  const [copied, setCopied] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    apiFetch('/api/connector')
+      .then(async (res) => { if (res.ok) setInfo(await res.json()); else throw new Error() })
+      .catch(() => setError('Couldn’t load this section. Refresh to try again.'))
+  }, [])
+
+  async function disconnect() {
+    setBusy(true)
+    setError('')
+    const res = await apiFetch('/api/connector', { method: 'DELETE' }).catch(() => null)
+    setBusy(false)
+    if (res?.ok) setInfo((current) => current && { ...current, last_used_at: null })
+    else setError('Not disconnected. Please try again.')
+  }
+
+  return (
+    <SectionCard title="Claude">
+      <div className="space-y-4 text-sm text-text-secondary">
+        <p>
+          Claude can read your WhatsApp chats, match them to leads and keep details up to date. It can’t send
+          messages. In Claude, go to Settings → Connectors → Add custom connector and paste this address:
+        </p>
+        {info && (
+          <div className="flex items-center gap-2">
+            <code className="min-w-0 flex-1 break-all rounded-button bg-surface-subtle px-3 py-2.5 font-mono text-xs text-text-primary">
+              {info.url}
+            </code>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => navigator.clipboard.writeText(info.url).then(() => setCopied(true), () => {})}
+            >
+              {copied ? 'Copied' : 'Copy'}
+            </Button>
+          </div>
+        )}
+        {info?.last_used_at && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p>
+              Connected. Last used{' '}
+              {new Date(info.last_used_at).toLocaleString('en-MY', {
+                timeZone: 'Asia/Kuala_Lumpur', dateStyle: 'medium', timeStyle: 'short',
+              })}
+            </p>
+            <Button size="sm" variant="outline" loading={busy} onClick={disconnect}>Disconnect</Button>
+          </div>
+        )}
+        {error && <p role="alert" className="text-red-500">{error}</p>}
+      </div>
+    </SectionCard>
+  )
+}
+
 // ── Page ────────────────────────────────────────────────────────────────────
 
 export default function ProfilePage() {
@@ -452,6 +513,7 @@ export default function ProfilePage() {
 
       <ProfileInfoSection onRefresh={refreshProfile} />
       {profile?.wa_enabled && <WhatsAppSection savesChats={Boolean(profile.wa_inbox_enabled)} />}
+      {(profile?.role === 'admin' || profile?.wa_inbox_enabled) && <ClaudeSection />}
       <ChangeEmailSection onRefresh={refreshProfile} />
       <ChangePasswordSection />
     </div>
