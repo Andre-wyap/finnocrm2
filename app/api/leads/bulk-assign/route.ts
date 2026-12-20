@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/auth/admin-guard'
+import intakeSql from '@/lib/db/intake'
 import { withUser } from '@/lib/db/rls'
 import { isUuid, isUuidArray } from '@/lib/validation'
+import { linkChatsToAssignedLeads } from '@/lib/wa/inbox'
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
   const { profile, error } = await requireAuth(req)
@@ -86,6 +88,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       `
       return assigned_count
     })
+
+    if (assigned > 0) await linkChatsToAssignedLeads(intakeSql, agent_id)
 
     return NextResponse.json({ assigned, skipped: leadIds.length - assigned })
   } catch {

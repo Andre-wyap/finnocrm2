@@ -26,6 +26,54 @@ async function findLead(tx: TransactionSql, ownerId: string, phone: string): Pro
   return rows.find((row) => normalizeWhatsAppNumber(row.mobile) === phone)?.id ?? null
 }
 
+/** Every open lead of this user by phone number, with the same preference as findLead. */
+async function leadsByPhone(tx: TransactionSql, ownerId: string): Promise<Map<string, string>> {
+  const leads = await tx<{ id: string; mobile: string }[]>`
+    SELECT id, mobile FROM leads
+    WHERE assigned_agent_id = ${ownerId}::uuid AND archived_at IS NULL
+    ORDER BY (status = 'lost'), created_at DESC
+  `
+  const byPhone = new Map<string, string>()
+  for (const lead of leads) {
+    const phone = normalizeWhatsAppNumber(lead.mobile)
+    if (phone && !byPhone.has(phone)) byPhone.set(phone, lead.id)
+  }
+  return byPhone
+}
+
+/**
+ * Links this user's unlinked chats to leads they have just been given, rather
+ * than waiting for the next message. The assignment is already saved, so a
+ * problem here is only logged.
+ */
+export async function linkChatsToAssignedLeads(sql: Sql, ownerId: string): Promise<number> {
+  try {
+    return await sql.begin(async (tx): Promise<number> => {
+      // 'user' without a lead means they unlinked it, so it stays that way.
+      const chats = await tx<{ id: string; phone: string }[]>`
+        SELECT id, phone FROM wa_chats
+        WHERE owner_profile_id = ${ownerId}::uuid AND lead_id IS NULL AND phone IS NOT NULL
+          AND archived_at IS NULL AND matched_by IS DISTINCT FROM 'user'
+      `
+      if (chats.length === 0) return 0
+      const leads = await leadsByPhone(tx, ownerId)
+      const links = chats.filter((chat) => leads.has(chat.phone))
+      if (links.length === 0) return 0
+      const result = await tx`
+        UPDATE wa_chats c SET lead_id = n.lead_id, matched_by = 'phone'
+        FROM unnest(
+          ${links.map((chat) => chat.id)}::uuid[], ${links.map((chat) => leads.get(chat.phone)!)}::uuid[]
+        ) AS n(id, lead_id)
+        WHERE c.id = n.id AND c.lead_id IS NULL AND c.matched_by IS DISTINCT FROM 'user'
+      `
+      return result.count
+    }) as number
+  } catch (err) {
+    console.error('Could not link WhatsApp chats after assigning:', (err as { code?: string })?.code ?? 'unknown error')
+    return 0
+  }
+}
+
 /** WhatsApp hid the number at first, so the same client has two chats. Keep the first. */
 async function mergeChats(tx: TransactionSql, keep: ChatRow, extra: ChatRow): Promise<void> {
   await tx`
@@ -203,16 +251,7 @@ export async function saveHistory(sql: Sql, messages: IncomingMessage[]): Promis
     const touched = [...contacts].filter((contact) => contact.messages.length > 0 && !contact.chat?.archived)
     const added = touched.filter((contact) => !contact.chat)
     if (added.length > 0) {
-      const leads = await tx<{ id: string; mobile: string }[]>`
-        SELECT id, mobile FROM leads
-        WHERE assigned_agent_id = ${owner.id}::uuid AND archived_at IS NULL
-        ORDER BY (status = 'lost'), created_at DESC
-      `
-      const leadByPhone = new Map<string, string>()
-      for (const lead of leads) {
-        const phone = normalizeWhatsAppNumber(lead.mobile)
-        if (phone && !leadByPhone.has(phone)) leadByPhone.set(phone, lead.id)
-      }
+      const leadByPhone = await leadsByPhone(tx, owner.id)
       const rows = added.map((contact) => {
         const leadId = (contact.phone && leadByPhone.get(contact.phone)) || null
         return {

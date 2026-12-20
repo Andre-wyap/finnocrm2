@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/auth/admin-guard'
+import intakeSql from '@/lib/db/intake'
 import { withUser } from '@/lib/db/rls'
 import { isUuid } from '@/lib/validation'
+import { linkChatsToAssignedLeads } from '@/lib/wa/inbox'
 
 export async function POST(
   req: NextRequest,
@@ -78,6 +80,8 @@ export async function POST(
   if (!updated || updated.length === 0) {
     return NextResponse.json({ error: 'Lead not found or not accessible' }, { status: 404 })
   }
+
+  await linkChatsToAssignedLeads(intakeSql, targetId)
 
   return NextResponse.json({ ok: true })
 }
