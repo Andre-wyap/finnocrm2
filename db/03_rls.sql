@@ -332,12 +332,14 @@ CREATE POLICY wa_flow_runs_update ON wa_flow_runs FOR UPDATE
 
 ALTER TABLE wa_chats           ENABLE ROW LEVEL SECURITY;
 ALTER TABLE wa_messages        ENABLE ROW LEVEL SECURITY;
+ALTER TABLE wa_message_files   ENABLE ROW LEVEL SECURITY;
 ALTER TABLE wa_knowledge_files ENABLE ROW LEVEL SECURITY;
 ALTER TABLE wa_common_replies  ENABLE ROW LEVEL SECURITY;
 ALTER TABLE wa_suggestions     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE wa_ai_usage        ENABLE ROW LEVEL SECURITY;
 ALTER TABLE wa_chats           FORCE ROW LEVEL SECURITY;
 ALTER TABLE wa_messages        FORCE ROW LEVEL SECURITY;
+ALTER TABLE wa_message_files   FORCE ROW LEVEL SECURITY;
 ALTER TABLE wa_knowledge_files FORCE ROW LEVEL SECURITY;
 ALTER TABLE wa_common_replies  FORCE ROW LEVEL SECURITY;
 ALTER TABLE wa_suggestions     FORCE ROW LEVEL SECURITY;
@@ -370,6 +372,9 @@ CREATE POLICY wa_chats_delete ON wa_chats FOR DELETE USING (current_user_role() 
 
 CREATE POLICY wa_messages_select ON wa_messages FOR SELECT USING (
   chat_id IN (SELECT id FROM wa_chats)
+);
+CREATE POLICY wa_message_files_select ON wa_message_files FOR SELECT USING (
+  message_id IN (SELECT id FROM wa_messages)
 );
 
 CREATE POLICY wa_suggestions_select ON wa_suggestions FOR SELECT USING (

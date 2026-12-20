@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { timingSafeEqual } from 'node:crypto'
 import intakeSql from '@/lib/db/intake'
+import { saveDueFiles } from '@/lib/wa/files'
 import { saveContactNames, saveHistory, saveIncomingMessage } from '@/lib/wa/inbox'
 import { readContactNames, readHistory, readIncomingMessage } from '@/lib/wa/incoming'
+import { SETTLE_MS, suggestReplies } from '@/lib/wa/smart-reply'
 
 // Evolution posts every message here for users with the inbox permission.
 // On a 5xx it tries again for a while, so a short outage loses nothing.
@@ -36,9 +38,16 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     if (history) {
       const saved = await saveHistory(intakeSql, history)
       console.log(`[wa/webhook] past messages: ${history.length} received, ${saved} new`)
+      void saveDueFiles(intakeSql)
       return NextResponse.json({ result: 'saved', saved })
     }
-    return NextResponse.json({ result: await saveIncomingMessage(intakeSql, message!) })
+    const result = await saveIncomingMessage(intakeSql, message!)
+    // Both carry on after the answer. The worker picks up anything they miss.
+    if (result === 'saved' && message!.file) void saveDueFiles(intakeSql)
+    if (result === 'saved' && message!.direction === 'in') {
+      setTimeout(() => void suggestReplies(intakeSql), SETTLE_MS + 500).unref()
+    }
+    return NextResponse.json({ result })
   } catch (err) {
     const { code, name } = err as { code?: string; name?: string }
     console.error('[wa/webhook] save failed:', code ?? name)

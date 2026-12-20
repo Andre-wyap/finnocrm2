@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Sql, TransactionSql } from 'postgres'
-import type { ContactNames, IncomingMessage } from './incoming.ts'
+import { queueFiles } from './files.ts'
+import { GREETING_LIKE, isGreeting, type ContactNames, type IncomingMessage } from './incoming.ts'
 import { normalizeWhatsAppNumber } from './phone.ts'
 
 // Saves WhatsApp messages for users with the inbox permission (claude.md §8d).
@@ -171,6 +172,7 @@ export async function saveIncomingMessage(sql: Sql, message: IncomingMessage): P
       ON CONFLICT (chat_id, wa_message_id) DO NOTHING
       RETURNING id
     `
+    if (inserted.length > 0) await queueFiles(tx, chat.id, [message])
     // A CRM message can arrive twice, once as an ordinary one. Either order ends as 'crm'.
     if (inserted.length === 0 && message.source === 'crm') {
       await tx`
@@ -191,7 +193,7 @@ export async function saveIncomingMessage(sql: Sql, message: IncomingMessage): P
         matched_by = CASE WHEN lead_id IS NULL AND ${leadId}::uuid IS NOT NULL THEN 'phone' ELSE matched_by END,
         lead_id = COALESCE(lead_id, ${leadId}::uuid),
         last_in_at = GREATEST(last_in_at, ${message.direction === 'in' ? at : null}::timestamptz),
-        last_out_at = GREATEST(last_out_at, ${message.direction === 'out' ? at : null}::timestamptz)
+        last_out_at = GREATEST(last_out_at, ${message.direction === 'out' && !isGreeting(message.body) ? at : null}::timestamptz)
       WHERE id = ${chat.id}::uuid
     `
     const linkedLead = chat.lead_id ?? leadId
@@ -285,12 +287,13 @@ export async function saveHistory(sql: Sql, messages: IncomingMessage[]): Promis
       `
       saved += result.count
     }
+    for (const contact of touched) await queueFiles(tx, contact.chat!.id, contact.messages)
     await tx`
       UPDATE wa_chats c SET
         last_in_at = GREATEST(c.last_in_at, m.last_in), last_out_at = GREATEST(c.last_out_at, m.last_out)
       FROM (
         SELECT chat_id, max(sent_at) FILTER (WHERE direction = 'in') AS last_in,
-               max(sent_at) FILTER (WHERE direction = 'out') AS last_out
+               max(sent_at) FILTER (WHERE direction = 'out' AND COALESCE(body, '') NOT ILIKE ${GREETING_LIKE}) AS last_out
         FROM wa_messages WHERE chat_id = ANY(${touched.map((contact) => contact.chat!.id)}::uuid[])
         GROUP BY chat_id
       ) m

@@ -1,5 +1,6 @@
 import type { Sql, TransactionSql } from 'postgres'
-import type { WaChat, WaChatMessage } from '../../types/index.ts'
+import type { WaChat, WaChatMessage, WaSuggestion } from '../../types/index.ts'
+import { GREETING_LIKE } from './incoming.ts'
 
 // Reading and linking chats (claude.md §8d). Every function runs inside
 // withUser, so the database decides which chats the caller may see.
@@ -80,12 +81,42 @@ export async function getChat(tx: TransactionSql, id: string): Promise<WaChat | 
 /** The newest messages, oldest first. */
 export async function getMessages(tx: TransactionSql, chatId: string, limit: number): Promise<WaChatMessage[]> {
   const rows = await tx<WaChatMessage[]>`
-    SELECT id, direction, source, body, media_type, sent_at, created_at
-    FROM wa_messages WHERE chat_id = ${chatId}::uuid
-    ORDER BY sent_at DESC, created_at DESC, id
+    SELECT m.id, m.direction, m.source, m.body, m.media_type, m.sent_at, m.created_at,
+           f.status AS file_status, f.mime_type AS file_mime, f.file_name
+    FROM wa_messages m LEFT JOIN wa_message_files f ON f.message_id = m.id
+    WHERE m.chat_id = ${chatId}::uuid
+    ORDER BY m.sent_at DESC, m.created_at DESC, m.id
     LIMIT ${limit}
   `
   return [...rows].reverse()
+}
+
+/** Only while it still answers the newest message, and its answer is still approved and unchanged. */
+export async function getSuggestion(tx: TransactionSql, chatId: string): Promise<WaSuggestion | null> {
+  const [row] = await tx<WaSuggestion[]>`
+    SELECT s.id, r.topic, s.body_rendered AS body
+    FROM wa_suggestions s JOIN wa_common_replies r ON r.id = s.reply_id
+    WHERE s.chat_id = ${chatId}::uuid AND s.status = 'new'
+      AND r.status = 'approved' AND r.is_active AND r.updated_at <= s.created_at
+      AND s.message_id = (
+        SELECT id FROM wa_messages
+        WHERE chat_id = ${chatId}::uuid AND NOT (direction = 'out' AND COALESCE(body, '') ILIKE ${GREETING_LIKE})
+        ORDER BY sent_at DESC, created_at DESC, id LIMIT 1
+      )
+    ORDER BY s.created_at DESC LIMIT 1
+  `
+  return row ?? null
+}
+
+/** RLS lets only the number's own user do this. */
+export async function settleSuggestion(
+  tx: TransactionSql, id: string, chatId: string, status: 'sent' | 'dismissed', userId: string
+): Promise<boolean> {
+  const rows = await tx`
+    UPDATE wa_suggestions SET status = ${status}, resolved_by = ${userId}::uuid, resolved_at = now()
+    WHERE id = ${id}::uuid AND chat_id = ${chatId}::uuid AND status = 'new' RETURNING id
+  `
+  return rows.length > 0
 }
 
 /** False when the caller can't see the lead or may not change the chat. */

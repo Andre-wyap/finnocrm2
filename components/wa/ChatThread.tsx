@@ -1,12 +1,13 @@
 'use client'
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Send } from 'lucide-react'
+import { Send, Sparkles } from 'lucide-react'
 import { apiFetch } from '@/lib/api/client'
 import { AnswerPicker } from '@/components/wa/AnswerPicker'
+import { MessageFile } from '@/components/wa/MessageFile'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import type { WaChat, WaChatMessage } from '@/types'
+import type { WaChat, WaChatMessage, WaSuggestion } from '@/types'
 
 const PAGE = 50
 const REFRESH_MS = 5000
@@ -40,6 +41,9 @@ export function ChatThread({ chatId, myId, onChat, onSent, className }: ChatThre
   const [problem, setProblem] = useState('')
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
+  const [suggestion, setSuggestion] = useState<WaSuggestion | null>(null)
+  /** The suggestion the text in the box started from. */
+  const [editedFrom, setEditedFrom] = useState<string | null>(null)
   const [sendError, setSendError] = useState('')
   const scroller = useRef<HTMLDivElement>(null)
   const atBottom = useRef(true)
@@ -55,12 +59,13 @@ export function ChatThread({ chatId, myId, onChat, onSent, className }: ChatThre
         setProblem(res.status === 404 ? 'This chat isn’t available any more.' : 'Couldn’t load this chat. Trying again…')
         return
       }
-      const data = await res.json() as { chat: WaChat; messages: WaChatMessage[]; has_more: boolean }
+      const data = await res.json() as { chat: WaChat; messages: WaChatMessage[]; has_more: boolean; suggestion?: WaSuggestion | null }
       if (turn !== latest.current) return
       setProblem('')
       setChat(data.chat)
       setMessages(data.messages)
       setHasMore(data.has_more)
+      setSuggestion(data.suggestion ?? null)
       onChat?.(data.chat)
     } catch {
       if (turn === latest.current) setProblem('Couldn’t load this chat. Trying again…')
@@ -86,22 +91,24 @@ export function ChatThread({ chatId, myId, onChat, onSent, className }: ChatThre
     }
   }, [messages])
 
-  async function send() {
-    const body = text.trim()
+  async function send(suggested?: WaSuggestion) {
+    const body = suggested?.body ?? text.trim()
     if (!body || sending) return
     setSending(true)
     setSendError('')
     try {
       const res = await apiFetch(`/api/wa/chats/${chatId}/messages`, {
         method: 'POST',
-        body: JSON.stringify({ text: body }),
+        body: JSON.stringify({ text: body, suggestion_id: suggested?.id ?? editedFrom ?? undefined }),
       })
       if (!res.ok) {
         const data = await res.json().catch(() => ({}))
         setSendError(data.error ?? 'Not sent. Please try again.')
         return
       }
-      setText('')
+      if (!suggested) setText('')
+      setEditedFrom(null)
+      setSuggestion(null)
       atBottom.current = true
       await load()
       onSent?.()
@@ -110,6 +117,12 @@ export function ChatThread({ chatId, myId, onChat, onSent, className }: ChatThre
     } finally {
       setSending(false)
     }
+  }
+
+  async function dismiss(id: string) {
+    setSuggestion(null)
+    latest.current++ // ignore a refresh already on its way, which would bring it back
+    await apiFetch(`/api/wa/suggestions/${id}`, { method: 'DELETE', body: JSON.stringify({ chat_id: chatId }) }).catch(() => null)
   }
 
   const reassigned = Boolean(chat?.lead_id && chat.lead_agent_id !== myId)
@@ -164,9 +177,7 @@ export function ChatThread({ chatId, myId, onChat, onSent, className }: ChatThre
                 )}>
                   <span className="sr-only">{out ? 'Sent: ' : 'Received: '}</span>
                   {message.media_type && (
-                    <p className="text-xs font-semibold text-text-secondary">
-                      {mediaLabel(message.media_type)} · open WhatsApp to view
-                    </p>
+                    <MessageFile message={message} label={mediaLabel(message.media_type)} />
                   )}
                   {message.body && <p className="whitespace-pre-wrap break-words">{message.body}</p>}
                   <p className="mt-0.5 text-right text-[11px] text-text-secondary">
@@ -186,6 +197,28 @@ export function ChatThread({ chatId, myId, onChat, onSent, className }: ChatThre
           ) : (
             <>
               {sendError && <p role="alert" className="mb-2 text-sm text-red-500">{sendError}</p>}
+              {suggestion && suggestion.id !== editedFrom && (
+                <div className="mb-2 rounded-card border border-teal-500/40 bg-teal-100/40 p-3">
+                  <p className="flex items-center gap-1.5 text-xs font-semibold text-teal-700">
+                    <Sparkles size={13} aria-hidden /> Suggested Reply · {suggestion.topic}
+                  </p>
+                  <p className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-sm text-text-primary">
+                    {suggestion.body}
+                  </p>
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    <Button size="sm" variant="accent" disabled={sending} onClick={() => send(suggestion)}>Send This</Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={sending}
+                      onClick={() => { setText(suggestion.body); setEditedFrom(suggestion.id) }}
+                    >
+                      Edit
+                    </Button>
+                    <Button size="sm" variant="ghost" disabled={sending} onClick={() => dismiss(suggestion.id)}>Dismiss</Button>
+                  </div>
+                </div>
+              )}
               <AnswerPicker
                 chat={chat}
                 disabled={sending}
@@ -205,7 +238,7 @@ export function ChatThread({ chatId, myId, onChat, onSent, className }: ChatThre
                   placeholder="Write a reply…"
                   className="max-h-40 min-h-11 flex-1 resize-y rounded-button border border-border bg-surface-base px-3 py-2.5 text-sm text-text-primary placeholder:text-text-secondary focus:border-finno-500 focus:outline-none focus:ring-3 focus:ring-finno-500/15"
                 />
-                <Button variant="accent" onClick={send} disabled={!text.trim()} loading={sending}>
+                <Button variant="accent" onClick={() => send()} disabled={!text.trim()} loading={sending}>
                   {!sending && <Send size={15} />} Send
                 </Button>
               </div>

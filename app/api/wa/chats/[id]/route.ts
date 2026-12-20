@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/auth/admin-guard'
 import { withUser } from '@/lib/db/rls'
 import { isUuid } from '@/lib/validation'
-import { getChat, getMessages, linkChat } from '@/lib/wa/chats'
+import { getChat, getMessages, getSuggestion, linkChat } from '@/lib/wa/chats'
 
 type Params = { params: Promise<{ id: string }> }
 const MAX_MESSAGES = 1000
@@ -20,7 +20,12 @@ export async function GET(req: NextRequest, { params }: Params): Promise<NextRes
     if (!chat) return null
     const messages = await getMessages(tx, id, limit + 1)
     const hasMore = messages.length > limit
-    return { chat, messages: hasMore ? messages.slice(1) : messages, has_more: hasMore && limit < MAX_MESSAGES }
+    return {
+      chat,
+      messages: hasMore ? messages.slice(1) : messages,
+      has_more: hasMore && limit < MAX_MESSAGES,
+      suggestion: chat.owner_profile_id === profile.id ? await getSuggestion(tx, id) : null,
+    }
   })
   if (!result) return NextResponse.json({ error: 'Not found' }, { status: 404 })
   return NextResponse.json(result)

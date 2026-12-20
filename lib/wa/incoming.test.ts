@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { readContactNames, readHistory, readIncomingMessage } from './incoming.ts'
+import { isGreeting, readContactNames, readHistory, readIncomingMessage } from './incoming.ts'
 
 const payload = (data: object, event = 'messages.upsert') => ({
   event,
@@ -97,4 +97,32 @@ test('names: numbers and groups are not names', () => {
   })
   assert.equal(read([ali])?.fromPhonebook, true)
   assert.equal(readContactNames(payload({})), null)
+})
+
+test('files to save: never videos', () => {
+  const media = { mediaKey: 'k', directPath: '/p', jpegThumbnail: 'big', caption: 'My IC' }
+  const read = (message: object) => readIncomingMessage(payload({ message }))?.file
+  const photo = read({ imageMessage: { ...media, mimetype: 'image/jpeg', fileLength: { low: 277331, high: 0, unsigned: true } } })
+  assert.deepEqual(photo, {
+    mimeType: 'image/jpeg', fileName: null, sizeBytes: 277331,
+    ref: {
+      key: { id: 'M1', remoteJid: '60123456789@s.whatsapp.net', fromMe: false },
+      message: { imageMessage: { mediaKey: 'k', directPath: '/p', mimetype: 'image/jpeg', fileLength: { low: 277331, high: 0, unsigned: true } } },
+    },
+  })
+  assert.equal(read({ audioMessage: { ...media, mimetype: 'audio/ogg; codecs=opus', fileLength: '5' } })?.mimeType, 'audio/ogg')
+  assert.equal(read({ documentWithCaptionMessage: { message: { documentMessage: { ...media, fileName: 'a.pdf' } } } })?.fileName, 'a.pdf')
+  for (const message of [
+    { videoMessage: { ...media, mimetype: 'video/mp4' } },
+    { ptvMessage: { ...media, mimetype: 'video/mp4' } },
+    { documentMessage: { ...media, mimetype: 'video/mp4' } },
+    { imageMessage: { mimetype: 'image/jpeg' } },
+    { conversation: 'Hi' },
+  ]) assert.equal(read(message), undefined)
+})
+
+test('the automatic greeting', () => {
+  assert.equal(isGreeting('Thank you for contacting Andrew Yap Allianz! Please let us know how we can help you.'), true)
+  assert.equal(isGreeting('Thank you for contacting us regarding this.'), false)
+  assert.equal(isGreeting(null), false)
 })

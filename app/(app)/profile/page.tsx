@@ -494,8 +494,9 @@ function WhatsAppSection({ savesChats }: { savesChats: boolean }) {
         {savesChats && status === 'connected' && <PastChats busy={busy} onImport={handleImport} />}
         {savesChats && (
           <p className="rounded-button bg-amber-50 px-3 py-2.5 text-sm text-amber-800">
-            The CRM saves every one-to-one chat on this number, including contacts who aren’t leads. You and
-            admins can read them, and Claude can read them to keep leads up to date. Use a business number only.
+            The CRM saves every one-to-one chat on this number, with photos, voice notes and files, including
+            contacts who aren’t leads. You and admins can read them, and Claude can read them to keep leads up to
+            date. OpenAI reads new client messages to suggest a reply. Use a business number only.
           </p>
         )}
       </div>

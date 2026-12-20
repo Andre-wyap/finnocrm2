@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils'
 import type { WaReply } from '@/types'
 
 const VIEWS = { draft: 'To Review', approved: 'Approved' } as const
+type SmartReplies = { on: boolean; cap: number; calls: number; cost: number; problem: string | null }
 const EMPTY = { topic: '', summary: '', body: '', keywords: '' }
 const FIELD = 'w-full resize-y rounded-button border border-border bg-surface-base px-3 py-2.5 text-sm text-text-primary focus:border-finno-500 focus:outline-none focus:ring-3 focus:ring-finno-500/15'
 
@@ -24,6 +25,7 @@ async function request(path: string, method: string, body?: object): Promise<str
 /** Answers to common client questions. Only approved ones can be used in chats. */
 export function KnowledgeManager() {
   const [replies, setReplies] = useState<WaReply[] | null>(null)
+  const [smart, setSmart] = useState<SmartReplies | null>(null)
   const [view, setView] = useState<keyof typeof VIEWS>('draft')
   const [query, setQuery] = useState('')
   const [error, setError] = useState('')
@@ -41,6 +43,9 @@ export function KnowledgeManager() {
   useEffect(() => {
      
     load()
+    apiFetch('/api/admin/wa/smart-replies')
+      .then(async (res) => { if (res.ok) setSmart(await res.json()) })
+      .catch(() => {})
   }, [load])
 
   async function setStatus(reply: WaReply, status: WaReply['status']) {
@@ -127,6 +132,17 @@ export function KnowledgeManager() {
       <p className="text-sm text-text-secondary">
         Only approved answers can be used in chats. Keep premiums out: they come from the Auto Quote price sheet.
       </p>
+      {smart && (
+        <p className="text-sm text-text-secondary">
+          <span className="font-semibold text-text-primary">
+            Suggested replies: {!smart.on ? 'Off' : smart.cost >= smart.cap ? 'Paused' : 'On'}.
+          </span>{' '}
+          {!smart.on
+            ? 'Add OPENAI_API_KEY in Hostinger to turn them on.'
+            : `US$${smart.cost.toFixed(2)} of US$${smart.cap} used this month, ${smart.calls} messages read.`}
+          {smart.on && smart.problem && <span className="text-red-500"> Last try failed: {smart.problem}.</span>}
+        </p>
+      )}
       {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
 
       {!shown ? (
