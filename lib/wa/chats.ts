@@ -1,5 +1,6 @@
 import type { Sql, TransactionSql } from 'postgres'
-import type { WaChat, WaChatMessage, WaSuggestion } from '../../types/index.ts'
+import type { WaChat, WaChatMessage, WaQuoteDetails, WaSuggestion } from '../../types/index.ts'
+import { formatAmount } from '../medical/pricing.ts'
 import { GREETING_LIKE } from './incoming.ts'
 
 // Reading and linking chats (claude.md §8d). Every function runs inside
@@ -89,13 +90,14 @@ export async function getMessages(tx: TransactionSql, chatId: string, limit: num
   return [...rows].reverse()
 }
 
-/** Only while it still answers the newest message, and its answer is still approved and unchanged. */
+/** Only while it still answers the newest message. Answers must still be approved and unchanged; quotes last a day. */
 export async function getSuggestion(tx: TransactionSql, chatId: string): Promise<WaSuggestion | null> {
   const [row] = await tx<WaSuggestion[]>`
-    SELECT s.id, r.topic, s.body_rendered AS body
-    FROM wa_suggestions s JOIN wa_common_replies r ON r.id = s.reply_id
+    SELECT s.id, COALESCE(r.topic, 'Quote') AS topic, s.body_rendered AS body, s.quote_payload AS quote
+    FROM wa_suggestions s LEFT JOIN wa_common_replies r ON r.id = s.reply_id
     WHERE s.chat_id = ${chatId}::uuid AND s.status = 'new'
-      AND r.status = 'approved' AND r.is_active AND r.updated_at <= s.created_at
+      AND CASE WHEN s.kind = 'quote' THEN s.created_at > now() - interval '24 hours'
+               ELSE r.status = 'approved' AND r.is_active AND r.updated_at <= s.created_at END
       AND s.message_id = (
         SELECT id FROM wa_messages
         WHERE chat_id = ${chatId}::uuid AND NOT (direction = 'out' AND COALESCE(body, '') ILIKE ${GREETING_LIKE})
@@ -106,15 +108,35 @@ export async function getSuggestion(tx: TransactionSql, chatId: string): Promise
   return row ?? null
 }
 
-/** RLS lets only the number's own user do this. */
+/** Null if it was already settled. RLS lets only the number's own user do this. */
 export async function settleSuggestion(
   tx: TransactionSql, id: string, chatId: string, status: 'sent' | 'dismissed', userId: string
-): Promise<boolean> {
-  const rows = await tx`
+): Promise<{ quote: WaQuoteDetails | null } | null> {
+  const [row] = await tx<{ quote: WaQuoteDetails | null }[]>`
     UPDATE wa_suggestions SET status = ${status}, resolved_by = ${userId}::uuid, resolved_at = now()
-    WHERE id = ${id}::uuid AND chat_id = ${chatId}::uuid AND status = 'new' RETURNING id
+    WHERE id = ${id}::uuid AND chat_id = ${chatId}::uuid AND status = 'new'
+    RETURNING quote_payload AS quote
   `
-  return rows.length > 0
+  return row ?? null
+}
+
+/** Saves what the client typed on their lead, and notes the quote in its history. */
+export async function recordQuote(
+  tx: TransactionSql, chatId: string, quote: WaQuoteDetails, user: { id: string; full_name: string }
+): Promise<void> {
+  const [lead] = await tx<{ id: string }[]>`
+    SELECT l.id FROM wa_chats c JOIN leads l ON l.id = c.lead_id
+    WHERE c.id = ${chatId}::uuid AND l.assigned_agent_id = ${user.id}::uuid
+  `
+  if (!lead) return
+  if (Object.keys(quote.from_chat).length > 0) {
+    await tx`UPDATE leads SET ${tx(quote.from_chat)} WHERE id = ${lead.id}::uuid`
+  }
+  await tx`
+    INSERT INTO activities (lead_id, user_id, type, content)
+    VALUES (${lead.id}::uuid, ${user.id}::uuid, 'wa_message',
+            ${`WhatsApp quote (${quote.plan}, RM ${formatAmount(quote.monthly)}/month) sent by ${user.full_name}`})
+  `
 }
 
 /** False when the caller can't see the lead or may not change the chat. */

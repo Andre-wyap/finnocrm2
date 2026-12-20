@@ -138,11 +138,26 @@ export interface WaChatMessage {
   created_at: string
 }
 
-/** An approved answer offered for the client's newest message. */
+/** An approved answer, or a quote, offered for the client's newest message. */
 export interface WaSuggestion {
   id: string
   topic: string
   body: string
+  quote: WaQuoteDetails | null
+}
+
+/** What a quote in a chat was worked out from. */
+export interface WaQuoteDetails {
+  date_of_birth: string
+  gender: 'male' | 'female'
+  /** Null for a child, who is never priced as a smoker. */
+  smoker: boolean | null
+  age: number
+  plan: string
+  monthly: number
+  brochure: { template_id: string; file_name: string } | null
+  /** Details the client typed, saved on the lead when the quote is sent. */
+  from_chat: { date_of_birth?: string; gender?: 'male' | 'female'; smoking_status?: 'smoker' | 'non_smoker' }
 }
 
 export interface WaMedia {

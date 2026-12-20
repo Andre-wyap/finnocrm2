@@ -5,8 +5,19 @@ import { Send, Sparkles } from 'lucide-react'
 import { apiFetch } from '@/lib/api/client'
 import { AnswerPicker } from '@/components/wa/AnswerPicker'
 import { Button } from '@/components/ui/button'
+import { formatDob } from '@/lib/auto-quote/quote'
+import { formatAmount } from '@/lib/medical/pricing'
 import { cn } from '@/lib/utils'
-import type { WaChat, WaChatMessage, WaSuggestion } from '@/types'
+import type { WaChat, WaChatMessage, WaQuoteDetails, WaSuggestion } from '@/types'
+
+const quoteLine = (quote: WaQuoteDetails) => [
+  `Born ${formatDob(quote.date_of_birth)}`,
+  `Age ${quote.age}`,
+  quote.gender === 'male' ? 'Male' : 'Female',
+  ...(quote.smoker === null ? [] : [quote.smoker ? 'Smoker' : 'Non-smoker']),
+  quote.plan,
+  `RM ${formatAmount(quote.monthly)}/month`,
+].join(' · ')
 
 const PAGE = 50
 const REFRESH_MS = 5000
@@ -42,7 +53,7 @@ export function ChatThread({ chatId, myId, onChat, onSent, className }: ChatThre
   const [sending, setSending] = useState(false)
   const [suggestion, setSuggestion] = useState<WaSuggestion | null>(null)
   /** The suggestion the text in the box started from. */
-  const [editedFrom, setEditedFrom] = useState<string | null>(null)
+  const [editedFrom, setEditedFrom] = useState<WaSuggestion | null>(null)
   const [sendError, setSendError] = useState('')
   const scroller = useRef<HTMLDivElement>(null)
   const atBottom = useRef(true)
@@ -98,13 +109,14 @@ export function ChatThread({ chatId, myId, onChat, onSent, className }: ChatThre
     try {
       const res = await apiFetch(`/api/wa/chats/${chatId}/messages`, {
         method: 'POST',
-        body: JSON.stringify({ text: body, suggestion_id: suggested?.id ?? editedFrom ?? undefined }),
+        body: JSON.stringify({ text: body, suggestion_id: (suggested ?? editedFrom)?.id }),
       })
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}))
         setSendError(data.error ?? 'Not sent. Please try again.')
         return
       }
+      if (data.warning) setSendError(data.warning)
       if (!suggested) setText('')
       setEditedFrom(null)
       setSuggestion(null)
@@ -198,7 +210,7 @@ export function ChatThread({ chatId, myId, onChat, onSent, className }: ChatThre
           ) : (
             <>
               {sendError && <p role="alert" className="mb-2 text-sm text-red-500">{sendError}</p>}
-              {suggestion && suggestion.id !== editedFrom && (
+              {suggestion && suggestion.id !== editedFrom?.id && (
                 <div className="mb-2 rounded-card border border-teal-500/40 bg-teal-100/40 p-3">
                   <p className="flex items-center gap-1.5 text-xs font-semibold text-teal-700">
                     <Sparkles size={13} aria-hidden /> Suggested Reply · {suggestion.topic}
@@ -206,13 +218,23 @@ export function ChatThread({ chatId, myId, onChat, onSent, className }: ChatThre
                   <p className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-sm text-text-primary">
                     {suggestion.body}
                   </p>
+                  {suggestion.quote && (
+                    <div className="mt-2 border-t border-teal-500/30 pt-2 text-xs text-text-secondary">
+                      <p><span className="font-semibold">Check the details:</span> {quoteLine(suggestion.quote)}</p>
+                      <p className="mt-0.5">
+                        {suggestion.quote.brochure
+                          ? `${suggestion.quote.brochure.file_name} is sent with it.`
+                          : 'No brochure is attached to this plan’s message, so send it from your phone.'}
+                      </p>
+                    </div>
+                  )}
                   <div className="mt-2.5 flex flex-wrap gap-2">
                     <Button size="sm" variant="accent" disabled={sending} onClick={() => send(suggestion)}>Send This</Button>
                     <Button
                       size="sm"
                       variant="outline"
                       disabled={sending}
-                      onClick={() => { setText(suggestion.body); setEditedFrom(suggestion.id) }}
+                      onClick={() => { setText(suggestion.body); setEditedFrom(suggestion) }}
                     >
                       Edit
                     </Button>
@@ -225,6 +247,19 @@ export function ChatThread({ chatId, myId, onChat, onSent, className }: ChatThre
                 disabled={sending}
                 onPick={(answer) => setText((current) => (current.trim() ? `${current.trimEnd()}\n\n${answer}` : answer))}
               />
+              {editedFrom?.quote?.brochure && (
+                <p className="mb-2 text-xs text-text-secondary">
+                  {editedFrom.quote.brochure.file_name} is sent with this.{' '}
+                  <button
+                    type="button"
+                    disabled={sending}
+                    onClick={() => setEditedFrom(null)}
+                    className="font-semibold text-finno-500 hover:underline"
+                  >
+                    Don’t send it
+                  </button>
+                </p>
+              )}
               <div className="flex items-end gap-2">
                 <textarea
                   value={text}

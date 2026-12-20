@@ -225,9 +225,9 @@ export async function sendMedia(
     base64: string
     caption?: string
   }
-): Promise<unknown> {
+): Promise<string | null> {
   const mediaType = input.mimeType === 'application/pdf' ? 'document' : 'image'
-  return evo(`/message/sendMedia/${encodeURIComponent(instanceName)}`, {
+  const sent = await evo<{ key?: { id?: string } } | null>(`/message/sendMedia/${encodeURIComponent(instanceName)}`, {
     method: 'POST',
     timeoutMs: 90_000,
     body: {
@@ -239,4 +239,5 @@ export async function sendMedia(
       fileName: input.fileName,
     },
   })
+  return sent?.key?.id ?? null
 }
