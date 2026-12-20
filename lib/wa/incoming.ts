@@ -2,8 +2,9 @@
 //
 // MESSAGES_UPSERT: anything received, or typed on the user's own phone.
 // SEND_MESSAGE: sent through Evolution's API, which only the CRM uses.
+// MESSAGES_SET: past messages, which the phone sends in batches after a QR scan.
 
-export const WEBHOOK_EVENTS = ['MESSAGES_UPSERT', 'SEND_MESSAGE'] as const
+export const WEBHOOK_EVENTS = ['MESSAGES_UPSERT', 'SEND_MESSAGE', 'MESSAGES_SET'] as const
 
 export type IncomingMessage = {
   instanceName: string
@@ -13,7 +14,7 @@ export type IncomingMessage = {
   contactName: string | null
   messageId: string
   direction: 'in' | 'out'
-  source: 'live' | 'crm'
+  source: 'live' | 'crm' | 'history'
   body: string | null
   mediaType: string | null
   sentAt: Date
@@ -91,15 +92,12 @@ function readContact(key: Json): { phone: string | null; lid: string | null } | 
   return phone || lid ? { phone, lid } : null
 }
 
-/** Null when there is nothing to save: groups, reactions, edits, other events. */
-export function readIncomingMessage(payload: unknown): IncomingMessage | null {
-  const root = asObject(payload)
-  const event = asText(root?.event)?.replace(/[.-]/g, '_').toUpperCase()
-  const instanceName = asText(root?.instance)
-  const data = asObject(root?.data)
+const eventName = (root: Json | null) => asText(root?.event)?.replace(/[.-]/g, '_').toUpperCase()
+
+function readMessage(root: Json, data: Json | null, source: IncomingMessage['source']): IncomingMessage | null {
+  const instanceName = asText(root.instance)
   const key = asObject(data?.key)
-  if (!root || !data || !key || !instanceName) return null
-  if (event !== 'MESSAGES_UPSERT' && event !== 'SEND_MESSAGE') return null
+  if (!data || !key || !instanceName) return null
 
   const messageId = asText(key.id)
   const contact = readContact(key)
@@ -109,17 +107,37 @@ export function readIncomingMessage(payload: unknown): IncomingMessage | null {
   const own = asText(root.sender)?.split(/[:@]/)[0]
   if (own && contact.phone === own) return null // the user's chat with themselves
 
-  const fromMe = event === 'SEND_MESSAGE' || key.fromMe === true
+  const fromMe = source === 'crm' || key.fromMe === true
   const seconds = Number(data.messageTimestamp)
+  const dated = Number.isFinite(seconds) && seconds > 0
+  if (source === 'history' && !dated) return null
+  const name = asText(data.pushName)
   return {
     instanceName,
     ...contact,
-    // On the user's own messages the name is theirs, not the client's.
-    contactName: fromMe ? null : asText(data.pushName),
+    // On the user's own messages the name is theirs, not the client's. Evolution
+    // fills in the bare number when it doesn't know the name.
+    contactName: fromMe || (name && /^\d+$/.test(name)) ? null : name,
     messageId,
     direction: fromMe ? 'out' : 'in',
-    source: event === 'SEND_MESSAGE' ? 'crm' : 'live',
+    source,
     ...content,
-    sentAt: Number.isFinite(seconds) && seconds > 0 ? new Date(seconds * 1000) : new Date(),
+    sentAt: dated ? new Date(seconds * 1000) : new Date(),
   }
+}
+
+/** Null when there is nothing to save: groups, reactions, edits, other events. */
+export function readIncomingMessage(payload: unknown): IncomingMessage | null {
+  const root = asObject(payload)
+  const event = eventName(root)
+  if (!root || (event !== 'MESSAGES_UPSERT' && event !== 'SEND_MESSAGE')) return null
+  return readMessage(root, asObject(root.data), event === 'SEND_MESSAGE' ? 'crm' : 'live')
+}
+
+/** A batch of past messages, or null when this is some other event. */
+export function readHistory(payload: unknown): IncomingMessage[] | null {
+  const root = asObject(payload)
+  if (!root || eventName(root) !== 'MESSAGES_SET') return null
+  const items = Array.isArray(root.data) ? root.data : []
+  return items.flatMap((item) => readMessage(root, asObject(item), 'history') ?? [])
 }

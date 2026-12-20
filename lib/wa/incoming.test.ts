@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { readIncomingMessage } from './incoming.ts'
+import { readHistory, readIncomingMessage } from './incoming.ts'
 
 const payload = (data: object, event = 'messages.upsert') => ({
   event,
@@ -61,4 +61,27 @@ test('not saved', () => {
   for (const junk of [null, 'x', [], {}, { event: 'messages.upsert', instance: 'a', data: null }]) {
     assert.equal(readIncomingMessage(junk), null)
   }
+})
+
+test('past messages: a batch, without groups, undated ones or made-up names', () => {
+  const item = (data: object) => payload(data).data
+  const batch = readHistory({
+    event: 'messages.set', instance: 'finno_x', sender: '60111111111@s.whatsapp.net', progress: 40,
+    data: [
+      item({}),
+      item({ ...key({ id: 'M2' }), pushName: '60123456789' }),
+      item(key({ id: 'M3', remoteJid: '123-456@g.us' })),
+      item({ ...key({ id: 'M4' }), messageTimestamp: null }),
+      item(key({ id: 'M5', remoteJid: '60111111111@s.whatsapp.net' })),
+      item({ ...key({ id: 'M6', fromMe: true, remoteJid: '777@lid' }), pushName: 'Você' }),
+      null,
+    ],
+  })
+  assert.deepEqual(batch?.map((m) => [m.messageId, m.source, m.direction, m.contactName, m.phone ?? m.lid]), [
+    ['M1', 'history', 'in', 'Ali', '60123456789'],
+    ['M2', 'history', 'in', null, '60123456789'],
+    ['M6', 'history', 'out', null, '777'],
+  ])
+  assert.equal(readHistory(payload({})), null)
+  assert.equal(readIncomingMessage(payload({}, 'messages.set')), null)
 })

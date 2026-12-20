@@ -90,17 +90,24 @@ async function evo<T = Record<string, unknown>>(
 
 export type EvolutionConnectionState = 'open' | 'connecting' | 'close' | 'unknown'
 
-/** Create an instance. Safe to call again for an existing name (treated as OK). */
-export async function createInstance(instanceName: string): Promise<void> {
+/**
+ * Create an instance. Safe to call again for an existing name (treated as OK).
+ * fullHistory asks the phone for its past chats when the QR is scanned.
+ */
+export async function createInstance(instanceName: string, fullHistory: boolean): Promise<void> {
+  const settings = {
+    rejectCall: false, groupsIgnore: false, alwaysOnline: false, readMessages: false, readStatus: false,
+    syncFullHistory: fullHistory,
+  }
   try {
     await evo('/instance/create', {
       method: 'POST',
-      body: { instanceName, integration: 'WHATSAPP-BAILEYS', qrcode: true },
+      body: { instanceName, integration: 'WHATSAPP-BAILEYS', qrcode: true, ...settings },
     })
   } catch (err) {
     // Re-creating an existing instance returns 403 "already in use" — idempotent for us.
-    if (err instanceof EvolutionError && /already|in use/i.test(err.message)) return
-    throw err
+    if (!(err instanceof EvolutionError && /already|in use/i.test(err.message))) throw err
+    await evo(`/settings/set/${encodeURIComponent(instanceName)}`, { method: 'POST', body: settings })
   }
 }
 

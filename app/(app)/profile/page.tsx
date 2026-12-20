@@ -272,6 +272,55 @@ function ChangePasswordSection() {
   )
 }
 
+// ── Past chats (inbox users, while connected) ───────────────────────────────
+
+type Imported = { chats: number; messages: number; oldest: string | null }
+
+function PastChats({ busy, onImport }: { busy: boolean; onImport: () => void }) {
+  const [asking, setAsking] = useState(false)
+  const [imported, setImported] = useState<Imported | null>(null)
+
+  // The phone sends past chats over several minutes, so keep the count fresh.
+  useEffect(() => {
+    let current = true
+    const load = () => apiFetch('/api/wa/import')
+      .then(async (res) => { if (current && res.ok) setImported(await res.json()) })
+      .catch(() => {})
+    load()
+    const timer = setInterval(load, 10_000)
+    return () => { current = false; clearInterval(timer) }
+  }, [])
+
+  return (
+    <div className="space-y-3 border-t border-border pt-4 text-sm text-text-secondary">
+      <h3 className="font-semibold text-text-primary">Past Chats</h3>
+      {imported && imported.messages > 0 && (
+        <p role="status">
+          Imported {imported.messages.toLocaleString('en-MY')} messages from {imported.chats.toLocaleString('en-MY')}{' '}
+          chats{imported.oldest && ` since ${new Date(imported.oldest).toLocaleDateString('en-MY', {
+            timeZone: 'Asia/Kuala_Lumpur', dateStyle: 'medium',
+          })}`}. New ones can keep arriving for a while after the scan.
+        </p>
+      )}
+      {asking ? (
+        <>
+          <p>
+            This disconnects WhatsApp from the CRM, then shows a new QR code. Scan it, then keep WhatsApp open on
+            your phone for about 10 minutes. Nothing on your phone changes, but nothing goes out from the CRM
+            until you scan. Photos and voice notes aren’t copied.
+          </p>
+          <div className="flex gap-3">
+            <Button size="sm" loading={busy} onClick={onImport}>Disconnect and Show QR</Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => setAsking(false)}>Cancel</Button>
+          </div>
+        </>
+      ) : (
+        <Button size="sm" variant="outline" onClick={() => setAsking(true)}>Import Past Chats</Button>
+      )}
+    </div>
+  )
+}
+
 // ── WhatsApp connection section (only for admin-enabled users) ──────────────
 
 type WaStatus = 'loading' | 'not_created' | 'disconnected' | 'connecting' | 'connected'
@@ -370,6 +419,21 @@ function WhatsAppSection({ savesChats }: { savesChats: boolean }) {
     }
   }
 
+  // The phone only hands over past chats when it's linked afresh.
+  async function handleImport() {
+    setBusy(true)
+    setError('')
+    const res = await apiFetch('/api/wa/instance', { method: 'DELETE' }).catch(() => null)
+    if (!res?.ok) {
+      setBusy(false)
+      setError('Couldn’t start the import. Please try again.')
+      return
+    }
+    setPhone(null)
+    setStatus('disconnected')
+    await handleConnect()
+  }
+
   const qrSrc = qr ? (qr.startsWith('data:') ? qr : `data:image/png;base64,${qr}`) : null
 
   return (
@@ -427,6 +491,7 @@ function WhatsAppSection({ savesChats }: { savesChats: boolean }) {
         <p className="text-xs text-text-secondary">
           Messages you send from the CRM go out from this WhatsApp number. Keep your phone online.
         </p>
+        {savesChats && status === 'connected' && <PastChats busy={busy} onImport={handleImport} />}
         {savesChats && (
           <p className="rounded-button bg-amber-50 px-3 py-2.5 text-sm text-amber-800">
             The CRM saves every one-to-one chat on this number, including contacts who aren’t leads. You and

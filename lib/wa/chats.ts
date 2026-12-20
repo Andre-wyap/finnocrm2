@@ -22,9 +22,9 @@ export type ChatQuery = {
 
 const escapeLike = (text: string) => `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
 
-/** The client wrote last. */
+/** The client wrote last, within 30 days: imported chats go back much further. */
 const needsReply = (tx: TransactionSql) =>
-  tx`(c.last_in_at IS NOT NULL AND c.last_in_at > COALESCE(c.last_out_at, '-infinity'))`
+  tx`COALESCE(c.last_in_at > COALESCE(c.last_out_at, '-infinity') AND c.last_in_at > now() - interval '30 days', false)`
 
 const chatColumns = (tx: TransactionSql) => tx`
   c.id, c.owner_profile_id, c.owner_name, c.phone, c.contact_name, c.matched_by,

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { Sql, TransactionSql } from 'postgres'
 import type { IncomingMessage } from './incoming.ts'
 import { normalizeWhatsAppNumber } from './phone.ts'
@@ -74,20 +75,27 @@ async function stopFlows(tx: TransactionSql, leadId: string, repliedAt: Date): P
   }
 }
 
+type Owner = { id: string; full_name: string }
+
+/** The number's user, if their inbox is on. Saves one at a time per number, so a new contact can't get two chats. */
+async function lockOwner(tx: TransactionSql, instanceName: string): Promise<Owner | null> {
+  const [owner] = await tx<Owner[]>`
+    SELECT p.id, p.full_name
+    FROM wa_instances wi
+    JOIN profiles p ON p.id = wi.profile_id
+    WHERE wi.instance_name = ${instanceName}
+      AND p.is_active AND p.wa_enabled AND p.wa_inbox_enabled
+  `
+  if (!owner) return null
+  await tx`SELECT pg_advisory_xact_lock(hashtext('wa_inbox'), hashtext(${owner.id}))`
+  return owner
+}
+
 export async function saveIncomingMessage(sql: Sql, message: IncomingMessage): Promise<SaveResult> {
   const { phone, lid } = message
   return sql.begin(async (tx): Promise<SaveResult> => {
-    const [owner] = await tx<{ id: string; full_name: string }[]>`
-      SELECT p.id, p.full_name
-      FROM wa_instances wi
-      JOIN profiles p ON p.id = wi.profile_id
-      WHERE wi.instance_name = ${message.instanceName}
-        AND p.is_active AND p.wa_enabled AND p.wa_inbox_enabled
-    `
+    const owner = await lockOwner(tx, message.instanceName)
     if (!owner) return 'ignored'
-
-    // One message at a time per number, so a new contact can't get two chats.
-    await tx`SELECT pg_advisory_xact_lock(hashtext('wa_inbox'), hashtext(${owner.id}))`
 
     const found = await tx<ChatRow[]>`
       SELECT id, phone, lid, lead_id, matched_by, archived_at IS NOT NULL AS archived
@@ -142,4 +150,113 @@ export async function saveIncomingMessage(sql: Sql, message: IncomingMessage): P
     if (inserted.length > 0 && message.direction === 'in' && linkedLead) await stopFlows(tx, linkedLead, at)
     return inserted.length > 0 ? 'saved' : 'duplicate'
   }) as Promise<SaveResult>
+}
+
+/**
+ * Saves a batch of past messages, all from one number. The batch can hold
+ * thousands, so it works in bulk: Evolution gives up after 30 seconds. Safe to
+ * repeat. Unlike a live message, an old one never stops a flow.
+ */
+export async function saveHistory(sql: Sql, messages: IncomingMessage[]): Promise<number> {
+  if (messages.length === 0) return 0
+  return sql.begin(async (tx): Promise<number> => {
+    const owner = await lockOwner(tx, messages[0].instanceName)
+    if (!owner) return 0
+
+    const chats = await tx<(ChatRow & { contact_name: string | null })[]>`
+      SELECT id, phone, lid, lead_id, matched_by, archived_at IS NOT NULL AS archived, contact_name
+      FROM wa_chats WHERE owner_profile_id = ${owner.id}::uuid
+    `
+    type Contact = {
+      phone: string | null; lid: string | null; name: string | null
+      chat: (typeof chats)[number] | undefined; messages: IncomingMessage[]
+    }
+    const byPhone = new Map<string, Contact>()
+    const byLid = new Map<string, Contact>()
+    const contacts = new Set<Contact>()
+    const index = (contact: Contact) => {
+      if (contact.phone) byPhone.set(contact.phone, contact)
+      if (contact.lid) byLid.set(contact.lid, contact)
+      contacts.add(contact)
+    }
+    for (const chat of chats) index({ phone: chat.phone, lid: chat.lid, name: chat.contact_name, chat, messages: [] })
+
+    for (const message of messages) {
+      const a = message.phone ? byPhone.get(message.phone) : undefined
+      const b = message.lid ? byLid.get(message.lid) : undefined
+      const contact = a ?? b ?? { phone: null, lid: null, name: null, chat: undefined, messages: [] }
+      if (a && b && a !== b) {
+        // The same client under their number and their hidden ID.
+        if (a.chat && b.chat) await mergeChats(tx, a.chat, b.chat)
+        else a.chat ??= b.chat
+        a.messages.push(...b.messages)
+        a.name ??= b.name
+        contacts.delete(b)
+      }
+      contact.phone ??= message.phone
+      contact.lid ??= message.lid
+      contact.name ??= message.contactName
+      contact.messages.push(message)
+      index(contact)
+    }
+
+    const touched = [...contacts].filter((contact) => contact.messages.length > 0 && !contact.chat?.archived)
+    const added = touched.filter((contact) => !contact.chat)
+    if (added.length > 0) {
+      const leads = await tx<{ id: string; mobile: string }[]>`
+        SELECT id, mobile FROM leads
+        WHERE assigned_agent_id = ${owner.id}::uuid AND archived_at IS NULL
+        ORDER BY (status = 'lost'), created_at DESC
+      `
+      const leadByPhone = new Map<string, string>()
+      for (const lead of leads) {
+        const phone = normalizeWhatsAppNumber(lead.mobile)
+        if (phone && !leadByPhone.has(phone)) leadByPhone.set(phone, lead.id)
+      }
+      const rows = added.map((contact) => {
+        const leadId = (contact.phone && leadByPhone.get(contact.phone)) || null
+        return {
+          id: randomUUID(), owner_profile_id: owner.id, owner_name: owner.full_name,
+          phone: contact.phone, lid: contact.lid, contact_name: contact.name,
+          lead_id: leadId, matched_by: leadId ? 'phone' : null,
+        }
+      })
+      for (let i = 0; i < rows.length; i += 1000) await tx`INSERT INTO wa_chats ${tx(rows.slice(i, i + 1000))}`
+      added.forEach((contact, i) => { contact.chat = { ...rows[i], archived: false } })
+    }
+
+    // Existing chats only gain what they were missing.
+    for (const { chat, phone, lid, name } of touched) {
+      if (chat!.phone === phone && chat!.lid === lid && chat!.contact_name === name) continue
+      await tx`
+        UPDATE wa_chats SET
+          phone = COALESCE(phone, ${phone}), lid = COALESCE(lid, ${lid}), contact_name = COALESCE(contact_name, ${name})
+        WHERE id = ${chat!.id}::uuid
+      `
+    }
+
+    const rows = touched.flatMap((contact) => contact.messages.map((message) => ({
+      chat_id: contact.chat!.id, wa_message_id: message.messageId, direction: message.direction,
+      source: message.source, body: message.body, media_type: message.mediaType, sent_at: message.sentAt,
+    })))
+    let saved = 0
+    for (let i = 0; i < rows.length; i += 2000) {
+      const result = await tx`
+        INSERT INTO wa_messages ${tx(rows.slice(i, i + 2000))} ON CONFLICT (chat_id, wa_message_id) DO NOTHING
+      `
+      saved += result.count
+    }
+    await tx`
+      UPDATE wa_chats c SET
+        last_in_at = GREATEST(c.last_in_at, m.last_in), last_out_at = GREATEST(c.last_out_at, m.last_out)
+      FROM (
+        SELECT chat_id, max(sent_at) FILTER (WHERE direction = 'in') AS last_in,
+               max(sent_at) FILTER (WHERE direction = 'out') AS last_out
+        FROM wa_messages WHERE chat_id = ANY(${touched.map((contact) => contact.chat!.id)}::uuid[])
+        GROUP BY chat_id
+      ) m
+      WHERE c.id = m.chat_id
+    `
+    return saved
+  }) as Promise<number>
 }
