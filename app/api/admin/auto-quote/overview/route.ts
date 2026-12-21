@@ -10,12 +10,13 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   if (error) return error
 
   const overview = await withUser<AutoQuoteOverview>(profile.id, async (tx) => {
-    const [link] = await tx<NonNullable<AutoQuoteOverview['link']>[]>`
+    const links = await tx<AutoQuoteOverview['links']>`
       SELECT q.source, q.is_active, p.full_name, wi.status::text AS wa_status, wi.status_checked_at
       FROM auto_quote_sources q
       JOIN profiles p ON p.id = q.profile_id
       LEFT JOIN wa_instances wi ON wi.profile_id = p.id
-      LIMIT 1
+      WHERE q.is_active
+      ORDER BY p.full_name
     `
     const templates = await tx<AutoQuoteOverview['templates']>`
       SELECT system_key, is_active, media_id IS NOT NULL AS has_attachment
@@ -40,7 +41,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       ORDER BY p.full_name
     `
     return {
-      link: link ?? null,
+      links: [...links],
       templates: [...templates],
       ...counts,
       disconnected: disconnected.map((row) => row.full_name),

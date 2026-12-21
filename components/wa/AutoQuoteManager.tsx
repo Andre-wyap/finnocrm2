@@ -84,19 +84,19 @@ function SectionTitle({ title, hint }: { title: string; hint: string }) {
 }
 
 function StatusCard({ overview }: { overview: AutoQuoteOverview }) {
-  const { link } = overview
+  const { links } = overview
   const template = (key: keyof typeof PLAN_NAMES) =>
     overview.templates.find((item) => item.system_key === key)
 
   const checks: { ok: boolean; text: string }[] = [
-    link?.is_active
-      ? { ok: true, text: `Leads from “${link.source}” go to ${link.full_name}` }
-      : { ok: false, text: 'Auto quote is off. Turn it on for a user in Manage Users' },
-    ...(link
-      ? [link.wa_status === 'connected'
-          ? { ok: true, text: `${link.full_name}’s WhatsApp is connected` }
-          : { ok: false, text: `${link.full_name}’s WhatsApp is not connected. They can connect it from their Profile page` }]
-      : []),
+    ...(links.length === 0
+      ? [{ ok: false, text: 'Auto quote is off. Turn it on for a user in Manage Users' }]
+      : links.map((link) => link.wa_status === 'connected'
+        ? { ok: true, text: `Leads from “${link.source}” go to ${link.full_name}` }
+        : {
+            ok: false,
+            text: `Leads from “${link.source}” go to ${link.full_name}, whose WhatsApp is not connected. They can connect it from their Profile page`,
+          })),
     overview.has_live_prices
       ? { ok: true, text: 'A price list is live' }
       : { ok: false, text: 'No live price list. Leads get the thank-you message instead of a quote' },
@@ -108,13 +108,13 @@ function StatusCard({ overview }: { overview: AutoQuoteOverview }) {
         : { ok: false, text: `The ${PLAN_NAMES[key]} message has no brochure attached` }
     }),
   ]
-  const others = overview.disconnected.filter((name) => name !== link?.full_name)
+  const others = overview.disconnected.filter((name) => !links.some((link) => link.full_name === name))
 
   return (
     <Card className="space-y-4">
       <SectionTitle
         title="Status"
-        hint="New leads from the auto quote page get their quote on WhatsApp within a minute or two, at any time of day."
+        hint="New leads from an auto quote page get their quote on WhatsApp within a minute or two, at any time of day."
       />
       <ul className="space-y-2">
         {checks.map((check) => (

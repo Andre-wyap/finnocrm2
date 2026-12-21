@@ -19,12 +19,18 @@ type PendingLead = {
   sender_id: string | null
   sender_name: string | null
   sender_ok: boolean | null
+  page_on: boolean
 }
 
 const MAX_PER_RUN = 20
 
-export async function autoQuoteIsOn(sql: Sql | TransactionSql): Promise<boolean> {
-  const rows = await sql`SELECT 1 FROM auto_quote_sources WHERE is_active LIMIT 1`
+/** Is auto quote still on for the landing page this lead came from? */
+export async function autoQuoteIsOn(sql: Sql | TransactionSql, leadId: string): Promise<boolean> {
+  const rows = await sql`
+    SELECT 1 FROM leads l
+    JOIN auto_quote_sources q ON q.source = l.source AND q.is_active
+    WHERE l.id = ${leadId}::uuid
+  `
   return rows.length > 0
 }
 
@@ -51,7 +57,7 @@ async function alreadyMessaged(tx: TransactionSql, lead: PendingLead): Promise<b
   return others.some((other) => normalizeWhatsAppNumber(other.mobile) === number)
 }
 
-async function queueOne(tx: TransactionSql, lead: PendingLead, setup: QuoteSetup, isOn: boolean): Promise<void> {
+async function queueOne(tx: TransactionSql, lead: PendingLead, setup: QuoteSetup): Promise<void> {
   const stop = async (status: 'skipped' | 'failed', note: string, remark = true) => {
     if (remark) await systemRemark(tx, lead.id, note)
     await setAutoQuoteStatus(tx, lead.id, status, note)
@@ -59,7 +65,7 @@ async function queueOne(tx: TransactionSql, lead: PendingLead, setup: QuoteSetup
 
   if (lead.archived) return stop('skipped', 'Lead is archived', false)
   if (lead.lead_status === 'lost') return stop('skipped', 'Lead is marked lost', false)
-  if (!isOn) return stop('skipped', 'Auto quote was switched off, send quote manually')
+  if (!lead.page_on) return stop('skipped', 'Auto quote was switched off, send quote manually')
   if (!lead.sender_id || !lead.sender_ok) {
     return stop('skipped', 'The lead’s owner isn’t set up for WhatsApp, send quote manually')
   }
@@ -120,7 +126,6 @@ export async function queuePendingAutoQuotes(sql: Sql): Promise<number> {
   `
   if (pending.length === 0) return 0
   const setup = await loadQuoteSetup(sql)
-  const isOn = await autoQuoteIsOn(sql)
 
   let queued = 0
   for (const { id } of pending) {
@@ -131,13 +136,16 @@ export async function queuePendingAutoQuotes(sql: Sql): Promise<number> {
                  l.gender::text, l.smoking_status::text, l.status::text AS lead_status,
                  l.archived_at IS NOT NULL AS archived,
                  p.id AS sender_id, p.full_name AS sender_name,
-                 p.is_active AND p.wa_enabled AS sender_ok
+                 p.is_active AND p.wa_enabled AS sender_ok,
+                 EXISTS (
+                   SELECT 1 FROM auto_quote_sources q WHERE q.source = l.source AND q.is_active
+                 ) AS page_on
           FROM leads l
           LEFT JOIN profiles p ON p.id = l.assigned_agent_id
           WHERE l.id = ${id}::uuid AND l.auto_quote_status = 'pending'
           FOR UPDATE OF l
         `
-        if (lead) await queueOne(tx, lead, setup, isOn)
+        if (lead) await queueOne(tx, lead, setup)
       })
       queued++
     } catch (err) {

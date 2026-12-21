@@ -29,6 +29,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       SELECT p.full_name
       FROM auto_quote_sources q
       JOIN profiles p ON p.id = q.profile_id
+      ORDER BY (q.profile_id = ${profile.id}::uuid) DESC, q.is_active DESC, p.full_name
       LIMIT 1
     `
     const quote = composeQuote(

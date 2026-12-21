@@ -322,7 +322,7 @@ class QueueRun {
     const closed = job.archived_at ? 'Lead is archived' : job.lead_status === 'lost' ? 'Lead is marked lost' : null
     const reassigned = job.assigned_agent_id !== job.sender_profile_id
     const reason = closed
-      ?? ((await autoQuoteIsOn(this.sql)) ? null : 'Auto quote was switched off')
+      ?? ((await autoQuoteIsOn(this.sql, job.lead_id)) ? null : 'Auto quote was switched off')
       ?? (reassigned ? 'The lead was reassigned' : null)
     if (!reason) return null
 

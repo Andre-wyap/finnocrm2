@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS auto_quote_sources (
 );
 
 -- One landing page, one user: the table holds at most one row.
-CREATE UNIQUE INDEX IF NOT EXISTS idx_auto_quote_sources_single ON auto_quote_sources ((true));
+CREATE UNIQUE INDEX IF NOT EXISTS idx_auto_quote_sources_single ON auto_quote_sources ((true));  -- replaced by migrate_auto_quote_per_user.sql
 
 DROP TRIGGER IF EXISTS auto_quote_sources_updated_at ON auto_quote_sources;
 CREATE TRIGGER auto_quote_sources_updated_at

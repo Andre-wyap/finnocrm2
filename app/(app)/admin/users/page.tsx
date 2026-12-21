@@ -64,7 +64,7 @@ export default function ManageUsersPage() {
   const [sourceError, setSourceError]     = useState('')
   const [sourceSubmitting, setSourceSubmitting] = useState(false)
 
-  const [autoQuote, setAutoQuote] = useState<AutoQuoteLink | null>(null)
+  const [autoQuote, setAutoQuote] = useState<AutoQuoteLink[]>([])
   const [autoQuoteTarget, setAutoQuoteTarget] = useState<UserRow | null>(null)
   const [autoQuoteSource, setAutoQuoteSource] = useState('')
   const [autoQuoteError, setAutoQuoteError] = useState('')
@@ -90,11 +90,11 @@ export default function ManageUsersPage() {
     const [u, t, q] = await Promise.all([
       apiFetch('/api/admin/users').then((r) => r.json()),
       apiFetch('/api/admin/teams').then((r) => r.json()),
-      apiFetch('/api/admin/auto-quote').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      apiFetch('/api/admin/auto-quote').then((r) => (r.ok ? r.json() : [])).catch(() => []),
     ])
     setUsers(Array.isArray(u) ? u : [])
     setTeams(Array.isArray(t) ? t : [])
-    setAutoQuote(q)
+    setAutoQuote(Array.isArray(q) ? q : [])
 
     setLoading(false)
   }, [])
@@ -232,16 +232,14 @@ export default function ManageUsersPage() {
     }
   }
 
-  // ── Auto quote (one landing page → one user) ────────────────────────────────
+  // ── Auto quote (one landing page per user) ──────────────────────────────────
 
-  const holdsAutoQuote = (u: UserRow) => !!autoQuote?.is_active && autoQuote.profile_id === u.id
-  const autoQuoteHolder = autoQuote?.is_active
-    ? users.find((u) => u.id === autoQuote.profile_id) ?? null
-    : null
+  const autoQuoteOf = (u: UserRow) => autoQuote.find((link) => link.profile_id === u.id) ?? null
+  const holdsAutoQuote = (u: UserRow) => !!autoQuoteOf(u)?.is_active
 
   function openAutoQuote(u: UserRow) {
     setAutoQuoteTarget(u)
-    setAutoQuoteSource(autoQuote?.source ?? '')
+    setAutoQuoteSource(autoQuoteOf(u)?.source ?? '')
     setAutoQuoteError('')
   }
 
@@ -250,12 +248,12 @@ export default function ManageUsersPage() {
     setAutoQuoteError('')
     setAutoQuoteSaving(true)
     try {
-      const res = await apiFetch('/api/admin/auto-quote', on
-        ? {
+      const res = on
+        ? await apiFetch('/api/admin/auto-quote', {
             method: 'PUT',
             body: JSON.stringify({ profile_id: autoQuoteTarget.id, source: autoQuoteSource }),
-          }
-        : { method: 'DELETE' })
+          })
+        : await apiFetch(`/api/admin/auto-quote?profile_id=${autoQuoteTarget.id}`, { method: 'DELETE' })
       if (!res.ok) {
         const data = await res.json().catch(() => ({}))
         setAutoQuoteError(data.error ?? 'Failed to save auto quote.')
@@ -529,10 +527,10 @@ export default function ManageUsersPage() {
                         }`}
                         title={
                           holdsAutoQuote(u)
-                            ? `Receives leads from ${autoQuote?.source}`
+                            ? `Receives leads from ${autoQuoteOf(u)?.source}`
                             : !u.is_active || !u.wa_enabled
                               ? 'The user must be active with WhatsApp enabled first'
-                              : 'Click to send the auto quote page’s leads to this user'
+                              : 'Click to send an auto quote page’s leads to this user'
                         }
                       >
                         {holdsAutoQuote(u) ? 'On' : 'Off'}
@@ -758,12 +756,17 @@ export default function ManageUsersPage() {
             <p className="text-xs text-text-secondary -mt-2">
               Must match the source sent by the landing page’s form exactly.
             </p>
-            {autoQuoteHolder && autoQuoteHolder.id !== autoQuoteTarget.id && (
-              <p className="rounded-button bg-amber-50 border border-amber-200 p-3 text-sm text-amber-800">
-                {autoQuoteHolder.full_name} receives these leads now. Saving moves new leads to{' '}
-                {autoQuoteTarget.full_name}. Existing leads stay where they are.
-              </p>
-            )}
+            {(() => {
+              const link = autoQuote.find((item) => item.source === autoQuoteSource.trim())
+              const holder = link && link.profile_id !== autoQuoteTarget.id
+                ? users.find((u) => u.id === link.profile_id)
+                : null
+              return holder ? (
+                <p className="rounded-button bg-amber-50 border border-amber-200 p-3 text-sm text-amber-800">
+                  This is {holder.full_name}’s page. Turn it off for {holder.full_name} first, or use another page.
+                </p>
+              ) : null
+            })()}
             {autoQuoteTarget.wa_status !== 'connected' && (
               <p className="rounded-button bg-amber-50 border border-amber-200 p-3 text-sm text-amber-800">
                 {autoQuoteTarget.full_name}’s WhatsApp number isn’t connected. They can connect it on their Profile page.
@@ -772,11 +775,7 @@ export default function ManageUsersPage() {
             {autoQuoteError && <p className="text-sm text-red-500">{autoQuoteError}</p>}
             <div className="flex gap-3 pt-1">
               <Button type="submit" loading={autoQuoteSaving} className="flex-1">
-                {holdsAutoQuote(autoQuoteTarget)
-                  ? 'Save Changes'
-                  : autoQuoteHolder
-                    ? `Move to ${autoQuoteTarget.full_name}`
-                    : 'Turn On'}
+                {holdsAutoQuote(autoQuoteTarget) ? 'Save Changes' : 'Turn On'}
               </Button>
               {holdsAutoQuote(autoQuoteTarget) && (
                 <Button type="button" variant="outline" disabled={autoQuoteSaving} onClick={() => saveAutoQuote(false)}>
@@ -794,7 +793,7 @@ export default function ManageUsersPage() {
         <div className="space-y-4">
           <p className="text-sm text-text-secondary">
             <span className="font-semibold text-text-primary">{stopAutoQuote?.user.full_name}</span> receives the leads
-            from <span className="font-semibold text-text-primary">{autoQuote?.source}</span>. If you continue, new leads
+            from <span className="font-semibold text-text-primary">{stopAutoQuote && autoQuoteOf(stopAutoQuote.user)?.source}</span>. If you continue, new leads
             from that page go to the unassigned pool until you turn auto quote on again.
           </p>
           <div className="flex gap-3 pt-1">

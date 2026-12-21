@@ -6,7 +6,7 @@ import type { AutoQuoteLink } from '@/types'
 
 const MAX_SOURCE_LENGTH = 100
 
-// The auto quote landing page is linked to exactly one user (claude.md §8c).
+// Each user can have one auto quote landing page, and each page belongs to one user (claude.md §8c).
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const { profile, error } = await requireAdmin(req)
@@ -14,13 +14,13 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
   const rows = await withUser(profile.id, (tx) =>
     tx<AutoQuoteLink[]>`
-      SELECT source, profile_id, is_active FROM auto_quote_sources LIMIT 1
+      SELECT source, profile_id, is_active FROM auto_quote_sources ORDER BY source
     `
   )
-  return NextResponse.json(rows[0] ?? null)
+  return NextResponse.json([...rows])
 }
 
-// Turn auto quote on for a user. Replaces whoever held the page before.
+// Turn auto quote on for a user, or change their page. A page used by someone else is refused.
 export async function PUT(req: NextRequest): Promise<NextResponse> {
   const { profile, error } = await requireAdmin(req)
   if (error) return error
@@ -55,11 +55,22 @@ export async function PUT(req: NextRequest): Promise<NextResponse> {
         return { error: 'Enable WhatsApp for this user first', status: 409 }
       }
 
+      const [holder] = await tx<{ full_name: string }[]>`
+        SELECT p.full_name FROM auto_quote_sources q JOIN profiles p ON p.id = q.profile_id
+        WHERE q.source = ${source} AND q.profile_id <> ${profileId}::uuid
+      `
+      if (holder) {
+        return {
+          error: `“${source}” is ${holder.full_name}’s page. Turn it off for them first, or use another page`,
+          status: 409,
+        }
+      }
+
       const [link] = await tx<AutoQuoteLink[]>`
         INSERT INTO auto_quote_sources (source, profile_id, is_active)
         VALUES (${source}, ${profileId}::uuid, true)
-        ON CONFLICT ((true)) DO UPDATE
-          SET source = EXCLUDED.source, profile_id = EXCLUDED.profile_id, is_active = true
+        ON CONFLICT (profile_id) DO UPDATE
+          SET source = EXCLUDED.source, is_active = true
         RETURNING source, profile_id, is_active
       `
       return { link }
@@ -69,18 +80,25 @@ export async function PUT(req: NextRequest): Promise<NextResponse> {
     }
     return NextResponse.json(result.link)
   } catch (err) {
+    if ((err as { code?: string }).code === '23505') {
+      return NextResponse.json({ error: 'That page is already used by another user' }, { status: 409 })
+    }
     console.error('[admin/auto-quote PUT] save failed:', err)
     return NextResponse.json({ error: 'Failed to save auto quote' }, { status: 500 })
   }
 }
 
-// Turn auto quote off. The source is kept so it can be turned back on.
+// Turn auto quote off for one user (?profile_id=). Their page is kept so it can be turned back on.
 export async function DELETE(req: NextRequest): Promise<NextResponse> {
   const { profile, error } = await requireAdmin(req)
   if (error) return error
 
+  const profileId = req.nextUrl.searchParams.get('profile_id')
+  if (!profileId || !isUuid(profileId)) {
+    return NextResponse.json({ error: 'Invalid profile_id' }, { status: 422 })
+  }
   await withUser(profile.id, async (tx) => {
-    await tx`UPDATE auto_quote_sources SET is_active = false`
+    await tx`UPDATE auto_quote_sources SET is_active = false WHERE profile_id = ${profileId}::uuid`
   })
   return NextResponse.json({ ok: true })
 }

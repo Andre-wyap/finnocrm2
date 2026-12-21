@@ -96,7 +96,7 @@ CREATE TABLE auto_quote_sources (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX idx_auto_quote_sources_single ON auto_quote_sources ((true));  -- one row at most
+CREATE UNIQUE INDEX idx_auto_quote_sources_profile ON auto_quote_sources (profile_id);  -- one page per user
 
 CREATE TABLE leads (
   id                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),

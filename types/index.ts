@@ -61,13 +61,13 @@ export interface LeadAutoQuote {
 
 /** What the admin sees at the top of the Auto Quote tab. */
 export interface AutoQuoteOverview {
-  link: {
+  links: {
     source: string
     is_active: boolean
     full_name: string
     wa_status: WaInstanceStatus | null
     status_checked_at: string | null
-  } | null
+  }[]
   has_live_prices: boolean
   templates: { system_key: SystemTemplateKey; is_active: boolean; has_attachment: boolean }[]
   waiting: number
