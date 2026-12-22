@@ -66,7 +66,7 @@ export default function ManageUsersPage() {
 
   const [autoQuote, setAutoQuote] = useState<AutoQuoteLink[]>([])
   const [autoQuoteTarget, setAutoQuoteTarget] = useState<UserRow | null>(null)
-  const [autoQuoteSource, setAutoQuoteSource] = useState('')
+  const [autoQuoteSources, setAutoQuoteSources] = useState<string[]>([''])
   const [autoQuoteError, setAutoQuoteError] = useState('')
   const [autoQuoteSaving, setAutoQuoteSaving] = useState(false)
   // Deactivating this user, or turning off their WhatsApp, also stops auto quote.
@@ -232,14 +232,17 @@ export default function ManageUsersPage() {
     }
   }
 
-  // ── Auto quote (one landing page per user) ──────────────────────────────────
+  // ── Auto quote (one or more landing pages per user) ─────────────────────────
 
-  const autoQuoteOf = (u: UserRow) => autoQuote.find((link) => link.profile_id === u.id) ?? null
-  const holdsAutoQuote = (u: UserRow) => !!autoQuoteOf(u)?.is_active
+  const autoQuoteOf = (u: UserRow) => autoQuote.filter((link) => link.profile_id === u.id)
+  const holdsAutoQuote = (u: UserRow) => autoQuoteOf(u).some((link) => link.is_active)
+  const autoQuotePagesOf = (u: UserRow) =>
+    autoQuoteOf(u).filter((link) => link.is_active).map((link) => link.source).join(', ')
 
   function openAutoQuote(u: UserRow) {
+    const sources = autoQuoteOf(u).map((link) => link.source)
     setAutoQuoteTarget(u)
-    setAutoQuoteSource(autoQuoteOf(u)?.source ?? '')
+    setAutoQuoteSources(sources.length ? sources : [''])
     setAutoQuoteError('')
   }
 
@@ -251,7 +254,7 @@ export default function ManageUsersPage() {
       const res = on
         ? await apiFetch('/api/admin/auto-quote', {
             method: 'PUT',
-            body: JSON.stringify({ profile_id: autoQuoteTarget.id, source: autoQuoteSource }),
+            body: JSON.stringify({ profile_id: autoQuoteTarget.id, sources: autoQuoteSources }),
           })
         : await apiFetch(`/api/admin/auto-quote?profile_id=${autoQuoteTarget.id}`, { method: 'DELETE' })
       if (!res.ok) {
@@ -527,7 +530,7 @@ export default function ManageUsersPage() {
                         }`}
                         title={
                           holdsAutoQuote(u)
-                            ? `Receives leads from ${autoQuoteOf(u)?.source}`
+                            ? `Receives leads from ${autoQuotePagesOf(u)}`
                             : !u.is_active || !u.wa_enabled
                               ? 'The user must be active with WhatsApp enabled first'
                               : 'Click to send an auto quote page’s leads to this user'
@@ -742,31 +745,67 @@ export default function ManageUsersPage() {
         {autoQuoteTarget && (
           <form onSubmit={(e) => { e.preventDefault(); saveAutoQuote(true) }} className="space-y-4">
             <p className="text-sm text-text-secondary">
-              New leads from this landing page are assigned to{' '}
+              New leads from these landing pages are assigned to{' '}
               <span className="font-semibold text-text-primary">{autoQuoteTarget.full_name}</span> automatically.
             </p>
-            <Input
-              label="Landing Page Source"
-              required
-              maxLength={100}
-              value={autoQuoteSource}
-              onChange={(e) => setAutoQuoteSource(e.target.value)}
-              placeholder="e.g. medical-auto-quote"
-            />
-            <p className="text-xs text-text-secondary -mt-2">
-              Must match the source sent by the landing page’s form exactly.
-            </p>
-            {(() => {
-              const link = autoQuote.find((item) => item.source === autoQuoteSource.trim())
-              const holder = link && link.profile_id !== autoQuoteTarget.id
-                ? users.find((u) => u.id === link.profile_id)
-                : null
-              return holder ? (
-                <p className="rounded-button bg-amber-50 border border-amber-200 p-3 text-sm text-amber-800">
-                  This is {holder.full_name}’s page. Turn it off for {holder.full_name} first, or use another page.
-                </p>
-              ) : null
-            })()}
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <label className="text-sm font-medium text-text-primary">Landing Page Sources</label>
+                <button
+                  type="button"
+                  onClick={() => setAutoQuoteSources((current) => [...current, ''])}
+                  disabled={autoQuoteSources.length >= 20}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-finno-500 hover:underline disabled:opacity-40 disabled:no-underline"
+                >
+                  <Plus size={13} /> Add Page
+                </button>
+              </div>
+              <div className="space-y-2">
+                {autoQuoteSources.map((value, index) => {
+                  const link = autoQuote.find((item) => item.source === value.trim())
+                  const holder = link && link.profile_id !== autoQuoteTarget.id
+                    ? users.find((u) => u.id === link.profile_id)
+                    : null
+                  return (
+                    <div key={index}>
+                      <div className="flex items-center gap-2">
+                        <div className="flex-1">
+                          <Input
+                            aria-label={`Landing page source ${index + 1}`}
+                            required={index === 0}
+                            maxLength={100}
+                            value={value}
+                            onChange={(e) =>
+                              setAutoQuoteSources((current) =>
+                                current.map((item, i) => (i === index ? e.target.value : item))
+                              )
+                            }
+                            placeholder="e.g. medical-auto-quote"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setAutoQuoteSources((current) => current.filter((_, i) => i !== index))}
+                          disabled={autoQuoteSources.length === 1}
+                          className="p-1 text-text-secondary hover:text-red-500 disabled:opacity-30"
+                          aria-label={`Remove page ${index + 1}`}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                      {holder && (
+                        <p className="mt-1 text-xs text-amber-700">
+                          This is {holder.full_name}’s page. Turn it off for {holder.full_name} first, or use another page.
+                        </p>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+              <p className="text-xs text-text-secondary mt-2">
+                Each must match the source sent by the landing page’s form exactly. Removing a page stops its unsent quotes.
+              </p>
+            </div>
             {autoQuoteTarget.wa_status !== 'connected' && (
               <p className="rounded-button bg-amber-50 border border-amber-200 p-3 text-sm text-amber-800">
                 {autoQuoteTarget.full_name}’s WhatsApp number isn’t connected. They can connect it on their Profile page.
@@ -793,8 +832,9 @@ export default function ManageUsersPage() {
         <div className="space-y-4">
           <p className="text-sm text-text-secondary">
             <span className="font-semibold text-text-primary">{stopAutoQuote?.user.full_name}</span> receives the leads
-            from <span className="font-semibold text-text-primary">{stopAutoQuote && autoQuoteOf(stopAutoQuote.user)?.source}</span>. If you continue, new leads
-            from that page go to the unassigned pool until you turn auto quote on again.
+            from <span className="font-semibold text-text-primary">{stopAutoQuote && autoQuotePagesOf(stopAutoQuote.user)}</span>. If you continue, new leads
+            from {stopAutoQuote && autoQuoteOf(stopAutoQuote.user).filter((link) => link.is_active).length > 1 ? 'those pages' : 'that page'} go
+            to the unassigned pool until you turn auto quote on again.
           </p>
           <div className="flex gap-3 pt-1">
             <Button type="button" className="flex-1" onClick={confirmStopAutoQuote}>

@@ -87,7 +87,7 @@ CREATE TABLE team_sources (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
--- The auto quote landing page and the one user who receives its leads (§8c)
+-- Auto quote landing pages: each belongs to one user, who receives its leads; a user can have several (§8c)
 CREATE TABLE auto_quote_sources (
   id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   source     text NOT NULL UNIQUE CHECK (length(trim(source)) > 0),
@@ -96,7 +96,7 @@ CREATE TABLE auto_quote_sources (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX idx_auto_quote_sources_profile ON auto_quote_sources (profile_id);  -- one page per user
+CREATE INDEX idx_auto_quote_sources_profile ON auto_quote_sources (profile_id);  -- a user can have several pages
 
 CREATE TABLE leads (
   id                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),

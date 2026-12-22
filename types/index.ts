@@ -36,7 +36,7 @@ export interface TeamSource {
   created_at: string
 }
 
-/** The one landing page whose leads are auto-assigned to one user (§8c). */
+/** An auto quote landing page and the user its leads go to; a user can have several (§8c). */
 export interface AutoQuoteLink {
   source: string
   profile_id: string
